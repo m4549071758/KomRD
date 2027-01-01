@@ -123,6 +123,35 @@ class HomeViewModelTest {
         }
 
     @Test
+    fun activeServerChangedElsewhere_isReflected() =
+        runTest(testDispatcher) {
+            val activeStore = FakeActiveServerStore("s1")
+            val viewModel =
+                HomeViewModel(
+                    serverRepository = FakeServerRepository(listOf(server("s1"), server("s2"))),
+                    libraryRepository = FakeLibraryRepository(),
+                    activeServerStore = activeStore,
+                    imageLoaderProvider = FakeImageLoaderProvider,
+                    getServerLibraryGroups = useCase(emptyList()),
+                )
+            advanceUntilIdle()
+            assertEquals(
+                "s1",
+                viewModel.uiState.value.selectedServer
+                    ?.id,
+            )
+
+            activeStore.setActive("s2")
+            advanceUntilIdle()
+
+            assertEquals(
+                "s2",
+                viewModel.uiState.value.selectedServer
+                    ?.id,
+            )
+        }
+
+    @Test
     fun uiState_reflectsServerGroups_fromUseCase() =
         runTest(testDispatcher) {
             val servers = listOf(server("s1"), server("s2"))

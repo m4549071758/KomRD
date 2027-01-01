@@ -119,6 +119,29 @@ class SearchViewModelTest {
             job.cancel()
         }
 
+    @Test
+    fun switchingServer_reloadsLibraries_andClearsLibraryFilter() =
+        runTest {
+            val viewModel = buildViewModel(servers = listOf(server("s1"), server("s2")))
+            advanceUntilIdle()
+            assertEquals(
+                listOf("lib-s1"),
+                viewModel.uiState.value.libraries
+                    .map { it.id },
+            )
+            viewModel.onSelectLibrary("lib-s1")
+
+            viewModel.onSelectServer("s2")
+            advanceUntilIdle()
+
+            assertEquals(
+                listOf("lib-s2"),
+                viewModel.uiState.value.libraries
+                    .map { it.id },
+            )
+            assertNull(viewModel.uiState.value.selectedLibraryId)
+        }
+
     private fun buildViewModel(
         servers: List<Server>,
         active: FakeActiveServerStore = FakeActiveServerStore(),
