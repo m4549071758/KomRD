@@ -23,7 +23,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItems
+import coil3.ImageLoader
 import dev.komrd.R
 import dev.komrd.core.designsystem.KomrdTheme
 import dev.komrd.core.designsystem.components.Button
@@ -32,19 +34,22 @@ import dev.komrd.core.designsystem.components.DropdownMenu
 import dev.komrd.core.designsystem.components.DropdownMenuItem
 import dev.komrd.core.designsystem.components.Icon
 import dev.komrd.core.designsystem.components.Scaffold
-import dev.komrd.core.designsystem.components.Switch
 import dev.komrd.core.designsystem.components.Text
 import dev.komrd.core.designsystem.components.card.OutlinedCard
 import dev.komrd.core.designsystem.components.textfield.OutlinedTextField
 import dev.komrd.core.designsystem.components.topbar.TopBar
 import dev.komrd.core.designsystem.components.topbar.TopBarDefaults
+import dev.komrd.core.model.Book
 import dev.komrd.core.model.Library
+import dev.komrd.core.model.Series
 import dev.komrd.core.model.Server
 import dev.komrd.feature.library.ThumbnailGrid
 
 @Composable
 fun SearchRoute(
-    onAddServer: () -> Unit = {},
+    onAddServer: () -> Unit,
+    onOpenSeries: (Series) -> Unit,
+    onOpenBook: (Book) -> Unit,
     viewModel: SearchViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -89,7 +94,8 @@ fun SearchRoute(
                     onQueryChanged = viewModel::onQueryChanged,
                     onTabSelected = viewModel::onTabSelected,
                     onSelectLibrary = viewModel::onSelectLibrary,
-                    onToggleGlobal = viewModel::onToggleGlobalAllServers,
+                    onOpenSeries = onOpenSeries,
+                    onOpenBook = onOpenBook,
                 )
             }
         }
@@ -100,13 +106,14 @@ fun SearchRoute(
 @Composable
 private fun SearchContent(
     state: SearchUiState,
-    series: androidx.paging.compose.LazyPagingItems<dev.komrd.core.model.Series>,
-    books: androidx.paging.compose.LazyPagingItems<dev.komrd.core.model.Book>,
-    imageLoaderFor: (Server) -> coil3.ImageLoader,
+    series: LazyPagingItems<Series>,
+    books: LazyPagingItems<Book>,
+    imageLoaderFor: (Server) -> ImageLoader,
     onQueryChanged: (String) -> Unit,
     onTabSelected: (SearchTab) -> Unit,
     onSelectLibrary: (String?) -> Unit,
-    onToggleGlobal: (Boolean) -> Unit,
+    onOpenSeries: (Series) -> Unit,
+    onOpenBook: (Book) -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
         SearchControls(
@@ -114,7 +121,6 @@ private fun SearchContent(
             onQueryChanged = onQueryChanged,
             onTabSelected = onTabSelected,
             onSelectLibrary = onSelectLibrary,
-            onToggleGlobal = onToggleGlobal,
         )
         Spacer(modifier = Modifier.height(12.dp))
         SearchResults(
@@ -122,18 +128,18 @@ private fun SearchContent(
             series = series,
             books = books,
             imageLoaderFor = imageLoaderFor,
+            onOpenSeries = onOpenSeries,
+            onOpenBook = onOpenBook,
         )
     }
 }
 
 @Composable
-@Suppress("LongParameterList")
 private fun SearchControls(
     state: SearchUiState,
     onQueryChanged: (String) -> Unit,
     onTabSelected: (SearchTab) -> Unit,
     onSelectLibrary: (String?) -> Unit,
-    onToggleGlobal: (Boolean) -> Unit,
 ) {
     OutlinedTextField(
         value = state.query,
@@ -142,16 +148,7 @@ private fun SearchControls(
         placeholder = { Text(stringResource(R.string.search_query_placeholder), style = KomrdTheme.typography.body2) },
         singleLine = true,
     )
-    Spacer(modifier = Modifier.height(12.dp))
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text(stringResource(R.string.search_all_servers_label), style = KomrdTheme.typography.body3)
-        Switch(checked = state.globalAllServers, onCheckedChange = onToggleGlobal)
-    }
-    if (!state.globalAllServers && state.libraries.isNotEmpty()) {
+    if (state.libraries.isNotEmpty()) {
         Spacer(modifier = Modifier.height(8.dp))
         LibraryFilterDropdown(
             libraries = state.libraries,
@@ -176,9 +173,11 @@ private fun SearchControls(
 @Composable
 private fun SearchResults(
     state: SearchUiState,
-    series: androidx.paging.compose.LazyPagingItems<dev.komrd.core.model.Series>,
-    books: androidx.paging.compose.LazyPagingItems<dev.komrd.core.model.Book>,
-    imageLoaderFor: (Server) -> coil3.ImageLoader,
+    series: LazyPagingItems<Series>,
+    books: LazyPagingItems<Book>,
+    imageLoaderFor: (Server) -> ImageLoader,
+    onOpenSeries: (Series) -> Unit,
+    onOpenBook: (Book) -> Unit,
 ) {
     if (state.query.isBlank()) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -196,7 +195,7 @@ private fun SearchResults(
                 keyOf = { it.id },
                 thumbnailUrlOf = { it.thumbnailUrl },
                 labelOf = { it.name },
-                onClick = { /* 検索結果からシリーズ遷移は今後拡張 */ },
+                onClick = onOpenSeries,
                 emptyMessage = stringResource(R.string.search_empty_series),
             )
         SearchTab.BOOKS ->
@@ -206,7 +205,7 @@ private fun SearchResults(
                 keyOf = { it.id },
                 thumbnailUrlOf = { it.thumbnailUrl },
                 labelOf = { it.name },
-                onClick = { /* 検索結果からブック遷移は今後拡張 */ },
+                onClick = onOpenBook,
                 emptyMessage = stringResource(R.string.search_empty_books),
             )
     }

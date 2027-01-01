@@ -14,7 +14,7 @@ open class SearchRepository(
     private val clientFactory: KomgaClientFactory,
     private val trustStore: ServerTrustStore,
 ) {
-    fun searchSeriesPager(
+    open fun searchSeriesPager(
         server: Server,
         query: String,
         libraryId: String? = null,
@@ -29,7 +29,7 @@ open class SearchRepository(
             )
         }.flow
 
-    fun searchBooksPager(
+    open fun searchBooksPager(
         server: Server,
         query: String,
         libraryId: String? = null,

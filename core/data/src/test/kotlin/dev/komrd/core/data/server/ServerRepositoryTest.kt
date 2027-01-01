@@ -51,12 +51,20 @@ class ServerRepositoryTest {
         server.close()
     }
 
+    private val invalidatedImageLoaders = mutableListOf<String>()
+    private val purgedServers = mutableListOf<String>()
+
     private fun repo() =
         ServerRepositoryImpl(
             serversDao = serversDao,
             cipher = cipher,
             clientFactory = factory,
             trustStore = trustStore,
+            invalidateImageLoaders = { invalidatedImageLoaders += it },
+            purgeCachedPages = { id ->
+                assertEquals("索引が残っているうちに消す", 1, serversDao.count())
+                purgedServers += id
+            },
             clock = { 100L },
         )
 
@@ -118,6 +126,7 @@ class ServerRepositoryTest {
             repository.delete("s1")
             assertEquals(0, serversDao.count())
             assertTrue(trustStore.pinnedCertificateFingerprints("s1").isEmpty())
+            assertEquals(listOf("s1"), purgedServers)
         }
 
     @Test
@@ -151,6 +160,7 @@ class ServerRepositoryTest {
             assertEquals(setOf("AA:BB:CC"), trustStore.pinnedCertificateFingerprints("s1"))
             val after = factory.clientFor(sampleServer())
             assertTrue(before !== after)
+            assertEquals("画像取得側も新しい証明書設定で作り直す", listOf("s1"), invalidatedImageLoaders)
         }
 
     @Test

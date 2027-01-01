@@ -62,6 +62,7 @@ class ServerRepositoryImpl(
     private val clientFactory: KomgaClientFactory,
     private val trustStore: ServerTrustStore,
     private val invalidateImageLoaders: (serverId: String) -> Unit = {},
+    private val purgeCachedPages: suspend (serverId: String) -> Unit = {},
     private val clock: () -> Long = System::currentTimeMillis,
 ) : ServerRepository {
     // 復号失敗(KeyPermanentlyInvalidatedException等)でFlow全体が終了しないよう、1件の復号失敗は
@@ -94,6 +95,8 @@ class ServerRepositoryImpl(
     }
 
     override suspend fun delete(id: String) {
+        // 索引は外部キーで連動削除されるため、ファイルの場所が分かるうちに実体を消す。
+        purgeCachedPages(id)
         serversDao.deleteById(id)
         trustStore.clear(id)
         clientFactory.invalidate(id)
@@ -113,6 +116,7 @@ class ServerRepositoryImpl(
         // TOFU: 確認した単一のリーフ指紋へ「置換」する。merge にすると旧証明書の指紋が信頼済みに残り、
         trustStore.replacePins(serverId, setOf(certificate.sha256Fingerprint))
         clientFactory.invalidate(serverId)
+        invalidateImageLoaders(serverId)
         return KomgaResult.Success(Unit)
     }
 
@@ -123,6 +127,7 @@ class ServerRepositoryImpl(
         trustStore.load(serverId)
         trustStore.replaceCustomCas(serverId, certificates)
         clientFactory.invalidate(serverId)
+        invalidateImageLoaders(serverId)
         return KomgaResult.Success(Unit)
     }
 

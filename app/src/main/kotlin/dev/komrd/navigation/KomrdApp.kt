@@ -79,7 +79,11 @@ private fun KomrdNavHost(
         composable<HomeDestination> { homeScreen(navController) }
         composable<LibraryDestination> { libraryScreen(navController) }
         composable<SearchDestination> {
-            SearchRoute(onAddServer = { navController.navigate(ServersDestination) })
+            SearchRoute(
+                onAddServer = { navController.navigate(ServersDestination) },
+                onOpenSeries = navController::openSeries,
+                onOpenBook = { book -> navController.openBook(book.serverId, book.id) },
+            )
         }
         composable<SettingsDestination> {
             SettingsRoute(onOpenServers = { navController.navigate(ServersDestination) })
@@ -122,30 +126,12 @@ private fun KomrdNavHost(
 private fun homeScreen(navController: NavHostController) {
     HomeRoute(
         onAddServer = { navController.navigate(ServersDestination) },
-        onOpenBook = { serverId, bookId ->
-            navController.navigate(BookDetailDestination(serverId = serverId, bookId = bookId))
-        },
+        onOpenBook = navController::openBook,
         onOpenLibrary = { serverId, libraryId ->
             navController.navigate(LibraryDestination(serverId = serverId, libraryId = libraryId))
         },
-        onOpenCollection = { collection ->
-            navController.navigate(
-                CollectionDetailDestination(
-                    serverId = collection.serverId,
-                    collectionId = collection.id,
-                    collectionName = collection.name,
-                ),
-            )
-        },
-        onOpenReadList = { readList ->
-            navController.navigate(
-                ReadListDetailDestination(
-                    serverId = readList.serverId,
-                    readListId = readList.id,
-                    readListName = readList.name,
-                ),
-            )
-        },
+        onOpenCollection = navController::openCollection,
+        onOpenReadList = navController::openReadList,
     )
 }
 
@@ -153,33 +139,9 @@ private fun homeScreen(navController: NavHostController) {
 private fun libraryScreen(navController: NavHostController) {
     LibraryRoute(
         onAddServer = { navController.navigate(ServersDestination) },
-        onOpenSeries = { series ->
-            navController.navigate(
-                SeriesDetailDestination(
-                    serverId = series.serverId,
-                    seriesId = series.id,
-                    seriesName = series.name,
-                ),
-            )
-        },
-        onOpenCollection = { collection ->
-            navController.navigate(
-                CollectionDetailDestination(
-                    serverId = collection.serverId,
-                    collectionId = collection.id,
-                    collectionName = collection.name,
-                ),
-            )
-        },
-        onOpenReadList = { readList ->
-            navController.navigate(
-                ReadListDetailDestination(
-                    serverId = readList.serverId,
-                    readListId = readList.id,
-                    readListName = readList.name,
-                ),
-            )
-        },
+        onOpenSeries = navController::openSeries,
+        onOpenCollection = navController::openCollection,
+        onOpenReadList = navController::openReadList,
     )
 }
 
@@ -191,9 +153,7 @@ private fun NavGraphBuilder.seriesDetailScreen(navController: NavHostController)
             seriesId = dest.seriesId,
             seriesName = dest.seriesName,
             onBack = { navController.popBackStack() },
-            onOpenBook = { serverId, bookId ->
-                navController.navigate(BookDetailDestination(serverId = serverId, bookId = bookId))
-            },
+            onOpenBook = navController::openBook,
         )
     }
 }
@@ -206,15 +166,7 @@ private fun NavGraphBuilder.collectionDetailScreen(navController: NavHostControl
             collectionId = dest.collectionId,
             collectionName = dest.collectionName,
             onBack = { navController.popBackStack() },
-            onOpenSeries = { series ->
-                navController.navigate(
-                    SeriesDetailDestination(
-                        serverId = series.serverId,
-                        seriesId = series.id,
-                        seriesName = series.name,
-                    ),
-                )
-            },
+            onOpenSeries = navController::openSeries,
         )
     }
 }

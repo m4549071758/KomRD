@@ -95,8 +95,8 @@ class HomeViewModel
             }
             val current = mutableState.value
             val selected =
-                servers.firstOrNull { it.id == current.selectedServer?.id }
-                    ?: servers.firstOrNull { it.id == activeId }
+                servers.firstOrNull { it.id == activeId }
+                    ?: servers.firstOrNull { it.id == current.selectedServer?.id }
                     ?: servers.first()
             selection.value = selected
             mutableState.update {

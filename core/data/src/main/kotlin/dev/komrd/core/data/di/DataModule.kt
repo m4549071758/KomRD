@@ -53,6 +53,8 @@ import dev.komrd.core.datastore.ReadingDirectionStore
 import dev.komrd.core.datastore.SpreadModeStore
 import dev.komrd.core.network.KomgaClientFactory
 import dev.komrd.core.network.tls.ServerTrustStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import javax.inject.Singleton
 
 @Module
@@ -67,6 +69,7 @@ object DataModule {
         clientFactory: KomgaClientFactory,
         trustStore: ServerTrustStore,
         imageLoaders: KomgaImageLoaders,
+        prefetchStore: PrefetchStore,
     ): ServerRepository =
         ServerRepositoryImpl(
             serversDao = serversDao,
@@ -74,6 +77,9 @@ object DataModule {
             clientFactory = clientFactory,
             trustStore = trustStore,
             invalidateImageLoaders = imageLoaders::invalidate,
+            purgeCachedPages = { serverId ->
+                withContext(Dispatchers.IO) { prefetchStore.deleteByServer(serverId) }
+            },
         )
 
     @Provides

@@ -23,6 +23,9 @@ import dev.komrd.testing.MainDispatcherRule
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -96,27 +99,36 @@ class SearchViewModelTest {
         }
 
     @Test
-    fun onToggleGlobalAllServers_updatesFlag() =
+    fun typing_searchesOnlyAfterDebounce_withLatestQuery() =
         runTest {
-            val viewModel = buildViewModel(servers = listOf(server("s1")))
-            viewModel.uiState.test {
-                var state = awaitItem()
-                while (state.loading) state = awaitItem()
-                viewModel.onToggleGlobalAllServers(true)
-                assertTrue(awaitItem().globalAllServers)
-                cancelAndIgnoreRemainingEvents()
+            val search = FakeSearchRepository()
+            val viewModel = buildViewModel(servers = listOf(server("s1")), search = search)
+            val job = launch { viewModel.seriesPaging.collect {} }
+            advanceTimeBy(1_000)
+
+            listOf("n", "na", "nar").forEach {
+                viewModel.onQueryChanged(it)
+                advanceTimeBy(100)
             }
+            advanceTimeBy(1_000)
+            assertEquals(listOf("nar"), search.seriesQueries)
+
+            viewModel.onQueryChanged("naru")
+            advanceTimeBy(100)
+            assertEquals("入力途中で前回のクエリを再検索しない", listOf("nar"), search.seriesQueries)
+            job.cancel()
         }
 
     private fun buildViewModel(
         servers: List<Server>,
         active: FakeActiveServerStore = FakeActiveServerStore(),
+        search: SearchRepository = FakeSearchRepository(),
     ): SearchViewModel =
         SearchViewModel(
             serverRepository = FakeServerRepository(servers),
             activeServerStore = active,
             libraryRepository = FakeLibraryRepository(),
-            searchRepository = FakeSearchRepository(),
+            searchRepository = search,
             imageLoaders = FakeImageLoaderProvider,
         )
 
@@ -178,7 +190,8 @@ private class FakeActiveServerStore : ActiveServerStore {
 }
 
 private class FakeLibraryRepository : LibraryRepository {
-    override suspend fun libraries(server: Server): KomgaResult<List<Library>> = KomgaResult.Success(emptyList())
+    override suspend fun libraries(server: Server): KomgaResult<List<Library>> =
+        KomgaResult.Success(listOf(Library(id = "lib-${server.id}", serverId = server.id, name = "Library")))
 
     override fun seriesPager(
         server: Server,
@@ -204,7 +217,18 @@ private class FakeSearchRepository :
     SearchRepository(
         clientFactory = KomgaClientFactory(trustStore = InMemoryServerTrustStore()),
         trustStore = InMemoryServerTrustStore(),
-    )
+    ) {
+    val seriesQueries = mutableListOf<String>()
+
+    override fun searchSeriesPager(
+        server: Server,
+        query: String,
+        libraryId: String?,
+    ): Flow<PagingData<Series>> {
+        seriesQueries += query
+        return flowOf(PagingData.empty())
+    }
+}
 
 private object FakeImageLoaderProvider : ImageLoaderProvider {
     override fun forServer(server: Server): coil3.ImageLoader = error("unused in ViewModel logic test")
