@@ -20,15 +20,12 @@
     <string name="library_load_error">ライブラリ取得に失敗</string>
 
     <!-- Library screen -->
-    <string name="home_menu_content_description">メニュー</string>
+    <string name="library_menu_content_description">メニュー</string>
     <string name="library_title">ライブラリ</string>
     <string name="library_sort_button">ソート</string>
     <string name="library_filter_button">絞込</string>
     <string name="library_load_error_message">ライブラリの取得に失敗しました</string>
-    <string name="retry_button">再試行</string>
     <string name="library_empty_message">ライブラリがありません</string>
-    <string name="library_sort_dialog_title">ソート</string>
-    <string name="library_filter_dialog_title">読書状態で絞り込み</string>
     <string name="no_server_message">サーバが未登録です</string>
     <string name="add_server_button">サーバを追加</string>
 
@@ -55,9 +52,9 @@
     <string name="series_detail_empty_message">ブックがありません</string>
 
     <!-- Thumbnail grid -->
+    <string name="series_grid_empty_message">シリーズがありません</string>
     <string name="thumbnail_grid_empty_message">項目がありません</string>
     <string name="thumbnail_grid_load_error">読み込みに失敗しました</string>
-    <string name="thumbnail_grid_retry_button">再試行</string>
     <string name="thumbnail_grid_reconnecting">再接続中...</string>
 
 </resources>

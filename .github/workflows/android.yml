@@ -38,4 +38,5 @@ jobs:
       - name: Check, test and build
         # ktlint/detektは全ソース対象。ユニットテストはdebugバリアントのみ(PR gateで十分・releaseのKAPT/compile/testは省いて-40~60s)。
         # releaseビルド検証はmain pushまたはリリースジョブで担保。
-        run: ./gradlew ktlintCheck detekt testDebugUnitTest assembleDebug
+        # verifyRoborazziDebugは画面を基準画像と比べる。意図した変更ならrecordRoborazziDebugで更新する。
+        run: ./gradlew ktlintCheck detekt testDebugUnitTest verifyRoborazziDebug assembleDebug

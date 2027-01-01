@@ -2,6 +2,7 @@ plugins {
     id("dev.komrd.android.library")
     id("dev.komrd.android.compose")
     id("dev.komrd.android.hilt")
+    id("dev.komrd.android.screenshot")
 }
 
 android {
@@ -26,13 +27,9 @@ dependencies {
     implementation(libs.coil.compose)
     implementation(libs.telephoto.zoomable)
 
-    debugImplementation(libs.androidx.compose.ui.test.manifest)
-    testImplementation(platform(libs.androidx.compose.bom))
-    testImplementation(libs.androidx.compose.ui.test.junit4)
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.turbine)
-    testImplementation(libs.robolectric)
     testImplementation(project(":core:network"))
     testImplementation(project(":core:cache"))
 }

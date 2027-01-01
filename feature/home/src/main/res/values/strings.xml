@@ -2,8 +2,15 @@
 <resources>
     <string name="home_menu_content_description">Menu</string>
     <string name="home_title">Home</string>
-    <string name="home_library_button">Library</string>
     <string name="home_add_server_button">Add server</string>
     <string name="home_continue_reading_header">Continue reading</string>
     <string name="home_recently_read_header">Recently read</string>
+    <string name="home_resume_button">Resume</string>
+    <string name="home_in_progress_header">In progress</string>
+    <string name="home_page_progress">Page %1$d of %2$d</string>
+    <string name="home_percent_progress">%1$d%%</string>
+    <string name="home_empty_message">No books read yet</string>
+    <string name="home_browse_library_button">Browse library</string>
+    <string name="home_load_error">Failed to load</string>
+    <string name="home_no_server_message">No server registered</string>
 </resources>

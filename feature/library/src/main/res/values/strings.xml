@@ -20,15 +20,12 @@
     <string name="library_load_error">Failed to load library</string>
 
     <!-- Library screen -->
-    <string name="home_menu_content_description">Menu</string>
+    <string name="library_menu_content_description">Menu</string>
     <string name="library_title">Library</string>
     <string name="library_sort_button">Sort</string>
     <string name="library_filter_button">Filter</string>
     <string name="library_load_error_message">Failed to load library</string>
-    <string name="retry_button">Retry</string>
     <string name="library_empty_message">No libraries</string>
-    <string name="library_sort_dialog_title">Sort</string>
-    <string name="library_filter_dialog_title">Filter by reading status</string>
     <string name="no_server_message">No servers registered</string>
     <string name="add_server_button">Add server</string>
 
@@ -55,9 +52,9 @@
     <string name="series_detail_empty_message">No books</string>
 
     <!-- Thumbnail grid -->
+    <string name="series_grid_empty_message">No series</string>
     <string name="thumbnail_grid_empty_message">No items</string>
     <string name="thumbnail_grid_load_error">Failed to load</string>
-    <string name="thumbnail_grid_retry_button">Retry</string>
     <string name="thumbnail_grid_reconnecting">Reconnecting...</string>
 
 </resources>

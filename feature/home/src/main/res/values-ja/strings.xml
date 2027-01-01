@@ -2,8 +2,15 @@
 <resources>
     <string name="home_menu_content_description">メニュー</string>
     <string name="home_title">ホーム</string>
-    <string name="home_library_button">ライブラリ</string>
     <string name="home_add_server_button">サーバを追加</string>
     <string name="home_continue_reading_header">続けて読む</string>
     <string name="home_recently_read_header">最近読んだ本</string>
+    <string name="home_resume_button">続きから</string>
+    <string name="home_in_progress_header">読みかけ</string>
+    <string name="home_page_progress">%1$d / %2$dページ</string>
+    <string name="home_percent_progress">%1$d%%</string>
+    <string name="home_empty_message">まだ読んだ本がありません</string>
+    <string name="home_browse_library_button">ライブラリから選ぶ</string>
+    <string name="home_load_error">読み込みに失敗しました</string>
+    <string name="home_no_server_message">サーバが未登録です</string>
 </resources>

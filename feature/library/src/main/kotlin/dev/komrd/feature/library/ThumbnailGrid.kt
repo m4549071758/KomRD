@@ -5,41 +5,38 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.paging.LoadState
 import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.itemKey
 import coil3.ImageLoader
-import coil3.compose.AsyncImage
 import dev.komrd.core.designsystem.KomrdTheme
-import dev.komrd.core.designsystem.components.Button
-import dev.komrd.core.designsystem.components.ButtonVariant
+import dev.komrd.core.designsystem.components.LoadErrorMessage
+import dev.komrd.core.designsystem.components.LoadingIndicator
+import dev.komrd.core.designsystem.components.StatusMessage
 import dev.komrd.core.designsystem.components.Surface
 import dev.komrd.core.designsystem.components.Text
-import dev.komrd.core.designsystem.components.progressindicators.CircularProgressIndicator
+import dev.komrd.core.designsystem.components.cover.Cover
+import dev.komrd.core.designsystem.components.cover.CoverShape
 import dev.komrd.core.designsystem.components.progressindicators.LinearProgressIndicator
+import dev.komrd.core.model.Book
 import kotlinx.coroutines.delay
 
-/** Komga表紙の概ねの縦長比（width:height ≈ 0.7）。 */
-private const val THUMBNAIL_ASPECT = 0.7f
+private const val APPEND_RETRY_DELAY_MS = 3_000L
 
+/** 表紙のグリッド。[showTitles]がfalseなら、題名は表紙を読み込めないときだけ表示する。 */
 @Suppress("LongParameterList")
 @Composable
 fun <T : Any> ThumbnailGrid(
@@ -51,133 +48,117 @@ fun <T : Any> ThumbnailGrid(
     onClick: (T) -> Unit,
     modifier: Modifier = Modifier,
     emptyMessage: String = stringResource(R.string.thumbnail_grid_empty_message),
+    showTitles: Boolean = true,
+    badgeOf: (T) -> String? = { null },
+    progressOf: (T) -> Float? = { null },
 ) {
     val refresh = items.loadState.refresh
     when {
-        refresh is LoadState.Loading && items.itemCount == 0 -> CenterBox(modifier) { CircularProgressIndicator() }
-        refresh is LoadState.Error && items.itemCount == 0 ->
-            CenterBox(modifier) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(stringResource(R.string.thumbnail_grid_load_error), style = KomrdTheme.typography.body2)
-                    Button(
-                        text = stringResource(R.string.thumbnail_grid_retry_button),
-                        variant = ButtonVariant.Ghost,
-                        onClick = { items.retry() },
-                    )
-                }
-            }
-        items.itemCount == 0 -> CenterBox(modifier) { Text(emptyMessage) }
-        else -> {
-            val appendError = items.loadState.append as? LoadState.Error
-            LaunchedEffect(appendError) {
-                if (appendError != null) {
-                    delay(3_000L)
-                    items.retry()
-                }
-            }
+        items.itemCount > 0 ->
             Box(modifier = modifier.fillMaxSize()) {
                 LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 120.dp),
+                    columns = GridCells.Adaptive(minSize = 104.dp),
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(start = 8.dp, top = 8.dp, end = 8.dp, bottom = 24.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (showTitles) 14.dp else 8.dp),
                 ) {
                     items(count = items.itemCount, key = items.itemKey(keyOf)) { index ->
                         items[index]?.let { item ->
-                            ThumbnailCard(
-                                label = labelOf(item),
+                            GridCover(
+                                title = labelOf(item),
                                 thumbnailUrl = thumbnailUrlOf(item),
                                 imageLoader = imageLoader,
                                 onClick = { onClick(item) },
+                                showTitle = showTitles,
+                                badge = badgeOf(item),
+                                progress = progressOf(item),
                             )
                         }
                     }
                 }
-                // 追加取得失敗または再試行中に上部バナーを表示する。
-                if (appendError != null || items.loadState.append is LoadState.Loading) {
-                    ReconnectingBanner(modifier = Modifier.align(Alignment.TopCenter))
-                }
+                AppendStatus(items, Modifier.align(Alignment.TopCenter))
             }
-        }
+        refresh is LoadState.Loading -> LoadingIndicator(modifier)
+        refresh is LoadState.Error ->
+            LoadErrorMessage(stringResource(R.string.thumbnail_grid_load_error), items::retry, modifier)
+        else -> StatusMessage(emptyMessage, modifier)
     }
 }
 
+/** ブックの[ThumbnailGrid]。読みかけの進捗を表紙に重ねる。 */
 @Composable
-private fun ThumbnailCard(
-    label: String,
+fun BookGrid(
+    books: LazyPagingItems<Book>,
+    imageLoader: ImageLoader,
+    onBookClick: (Book) -> Unit,
+    emptyMessage: String,
+    modifier: Modifier = Modifier,
+) {
+    ThumbnailGrid(
+        items = books,
+        imageLoader = imageLoader,
+        keyOf = { it.id },
+        thumbnailUrlOf = { it.thumbnailUrl },
+        labelOf = { it.name },
+        onClick = onBookClick,
+        modifier = modifier,
+        emptyMessage = emptyMessage,
+        progressOf = { it.progress },
+    )
+}
+
+@Suppress("LongParameterList") // 1枚分の表示内容の集約。
+@Composable
+private fun GridCover(
+    title: String,
     thumbnailUrl: String,
     imageLoader: ImageLoader,
     onClick: () -> Unit,
+    showTitle: Boolean,
+    badge: String?,
+    progress: Float?,
 ) {
-    Column(modifier = Modifier.clickable(onClick = onClick).fillMaxWidth()) {
-        Surface(
-            shape = RoundedCornerShape(12.dp),
-            shadowElevation = 4.dp,
-        ) {
-            AsyncImage(
-                model = thumbnailUrl,
-                contentDescription = label,
-                imageLoader = imageLoader,
-                contentScale = ContentScale.Crop,
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(THUMBNAIL_ASPECT)
-                        .clip(RoundedCornerShape(12.dp)),
-            )
-        }
+    if (!showTitle) {
+        Cover(thumbnailUrl, title, imageLoader, onClick, badge = badge, progress = progress)
+        return
+    }
+    Column(modifier = Modifier.clip(CoverShape).clickable(onClick = onClick)) {
+        Cover(thumbnailUrl, title, imageLoader, onClick = null, badge = badge, progress = progress)
         Text(
-            text = label,
+            text = title,
             style = KomrdTheme.typography.body3,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 6.dp),
+            modifier = Modifier.padding(horizontal = 2.dp, vertical = 6.dp),
         )
     }
 }
 
+/** 続きの取得に失敗したら、少し待って取り直す。取得中はその旨を表示する。 */
 @Composable
-private fun ReconnectingBanner(modifier: Modifier = Modifier) {
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        color = KomrdTheme.colors.secondary,
-    ) {
-        Column {
-            Text(
-                text = stringResource(R.string.thumbnail_grid_reconnecting),
-                style = KomrdTheme.typography.label2,
-                color = KomrdTheme.colors.onSecondary,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-            )
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+private fun AppendStatus(
+    items: LazyPagingItems<*>,
+    modifier: Modifier,
+) {
+    val append = items.loadState.append
+    LaunchedEffect(append) {
+        if (append is LoadState.Error) {
+            delay(APPEND_RETRY_DELAY_MS)
+            items.retry()
         }
     }
-}
-
-@Composable
-private fun CenterBox(
-    modifier: Modifier,
-    content: @Composable () -> Unit,
-) {
-    Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) { content() }
-}
-
-@Preview(name = "ReconnectingBanner")
-@Composable
-private fun ReconnectingBannerPreview() {
-    KomrdTheme { ReconnectingBanner() }
-}
-
-@Preview(name = "ThumbnailCard")
-@Composable
-private fun ThumbnailCardPreview() {
-    KomrdTheme {
-        ThumbnailCard(
-            label = "ワンピース 1巻",
-            thumbnailUrl = "",
-            imageLoader = ImageLoader.Builder(androidx.compose.ui.platform.LocalContext.current).build(),
-            onClick = {},
-        )
+    if (append is LoadState.Error) {
+        Surface(modifier = modifier.fillMaxWidth(), color = KomrdTheme.colors.secondary) {
+            Column {
+                Text(
+                    text = stringResource(R.string.thumbnail_grid_reconnecting),
+                    style = KomrdTheme.typography.label2,
+                    color = KomrdTheme.colors.onSecondary,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                )
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+        }
     }
 }

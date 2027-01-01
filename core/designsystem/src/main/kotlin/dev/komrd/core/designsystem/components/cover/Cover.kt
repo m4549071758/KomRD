@@ -35,6 +35,7 @@ val CoverShape = RoundedCornerShape(12.dp)
 /**
  * 表紙。画像が無い間と取得に失敗したときは題名を表示する。
  *
+ * @param onClick 隣に題名を表示し、まとめて押せるようにする場合はnull。表紙は読み上げの対象から外れる。
  * @param progress 読書進捗(0..1)。nullなら表示しない。
  * @param badge 右上の小さな数字。nullなら表示しない。
  */
@@ -43,7 +44,7 @@ fun Cover(
     model: Any?,
     title: String,
     imageLoader: ImageLoader,
-    onClick: () -> Unit,
+    onClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
     progress: Float? = null,
     badge: String? = null,
@@ -55,13 +56,13 @@ fun Cover(
             modifier
                 .aspectRatio(COVER_ASPECT)
                 .clip(CoverShape)
-                .background(colors.surface)
-                .clickable(onClick = onClick),
+                .background(colors.outline)
+                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
     ) {
         Text(
             text = title,
             style = KomrdTheme.typography.label2,
-            color = colors.textSecondary,
+            color = colors.text,
             textAlign = TextAlign.Center,
             maxLines = 4,
             overflow = TextOverflow.Ellipsis,
@@ -70,7 +71,7 @@ fun Cover(
         )
         AsyncImage(
             model = model,
-            contentDescription = title,
+            contentDescription = title.takeIf { onClick != null },
             imageLoader = imageLoader,
             contentScale = ContentScale.Crop,
             onSuccess = onImageLoaded?.let { callback -> { state -> callback(state.result.image) } },

@@ -1,12 +1,9 @@
 package dev.komrd.navigation
 
 import androidx.annotation.StringRes
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.ui.graphics.vector.ImageVector
 import dev.komrd.R
+import dev.komrd.core.designsystem.KomrdIcons
 import kotlinx.serialization.Serializable
 
 sealed interface KomrdRoute
@@ -88,7 +85,8 @@ enum class TopLevelDestination(
     @StringRes val labelRes: Int,
     val icon: ImageVector,
 ) {
-    HOME(HomeDestination, R.string.bottom_nav_home, Icons.Default.Home),
-    SEARCH(SearchDestination, R.string.bottom_nav_search, Icons.Default.Search),
-    SETTINGS(SettingsDestination, R.string.bottom_nav_settings, Icons.Default.Settings),
+    HOME(HomeDestination, R.string.bottom_nav_home, KomrdIcons.Home),
+    LIBRARY(LibraryDestination(), R.string.bottom_nav_library, KomrdIcons.Library),
+    SEARCH(SearchDestination, R.string.bottom_nav_search, KomrdIcons.Search),
+    SETTINGS(SettingsDestination, R.string.bottom_nav_settings, KomrdIcons.Settings),
 }

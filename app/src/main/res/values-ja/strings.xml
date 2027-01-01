@@ -1,6 +1,7 @@
 <resources>
     <string name="app_name">KomRD</string>
     <string name="bottom_nav_home">ホーム</string>
+    <string name="bottom_nav_library">ライブラリ</string>
     <string name="bottom_nav_search">検索</string>
     <string name="bottom_nav_settings">設定</string>
     <string name="search_title">検索</string>

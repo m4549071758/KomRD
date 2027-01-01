@@ -1,46 +1,34 @@
-@file:Suppress("TooManyFunctions")
-
 package dev.komrd.feature.library
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Menu
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import androidx.paging.compose.LazyPagingItems
 import coil3.ImageLoader
-import dev.komrd.core.designsystem.KomrdTheme
-import dev.komrd.core.designsystem.components.Button
-import dev.komrd.core.designsystem.components.ButtonVariant
+import dev.komrd.core.designsystem.KomrdIcons
 import dev.komrd.core.designsystem.components.DrawerValue
 import dev.komrd.core.designsystem.components.DropdownMenu
-import dev.komrd.core.designsystem.components.DropdownMenuItem
 import dev.komrd.core.designsystem.components.Icon
 import dev.komrd.core.designsystem.components.IconButton
+import dev.komrd.core.designsystem.components.IconButtonVariant
+import dev.komrd.core.designsystem.components.LoadErrorMessage
+import dev.komrd.core.designsystem.components.LoadingIndicator
 import dev.komrd.core.designsystem.components.ModalDrawerSheet
 import dev.komrd.core.designsystem.components.ModalNavigationDrawer
 import dev.komrd.core.designsystem.components.Scaffold
-import dev.komrd.core.designsystem.components.Text
-import dev.komrd.core.designsystem.components.progressindicators.CircularProgressIndicator
+import dev.komrd.core.designsystem.components.SelectableDropdownMenuItem
+import dev.komrd.core.designsystem.components.StatusMessage
 import dev.komrd.core.designsystem.components.rememberDrawerState
-import dev.komrd.core.designsystem.components.topbar.TopBar
+import dev.komrd.core.designsystem.components.topbar.ScreenTopBar
 import dev.komrd.core.model.Collection
 import dev.komrd.core.model.ReadListSummary
 import dev.komrd.core.model.ReadStatusFilter
@@ -67,147 +55,126 @@ fun LibraryScreen(
 ) {
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
+    val closeDrawer: () -> Unit = { scope.launch { drawerState.close() } }
     ModalNavigationDrawer(
         drawerState = drawerState,
         modifier = modifier,
         drawerContent = {
             ModalDrawerSheet {
-                libraryDrawer(
-                    state,
-                    scope,
-                    drawerState,
-                    onSelectLibrary,
-                    onOpenCollection,
-                    onOpenReadList,
-                    onAddServer,
+                LibraryBrowserDrawer(
+                    state = state,
+                    onSelectLibrary = { serverId, libraryId ->
+                        closeDrawer()
+                        onSelectLibrary(serverId, libraryId)
+                    },
+                    onOpenCollection = { collection ->
+                        closeDrawer()
+                        onOpenCollection(collection)
+                    },
+                    onOpenReadList = { readList ->
+                        closeDrawer()
+                        onOpenReadList(readList)
+                    },
+                    onAddServer = {
+                        closeDrawer()
+                        onAddServer()
+                    },
                 )
             }
         },
     ) {
-        LibraryScaffoldContent(
-            state = state,
-            series = series,
-            imageLoaderFor = imageLoaderFor,
-            onRetry = onRetry,
-            onAddServer = onAddServer,
-            onOpenSeries = onOpenSeries,
-            onMenuClick = { scope.launch { drawerState.open() } },
-            onSortChanged = onSortChanged,
-            onFilterChanged = onFilterChanged,
-        )
-    }
-}
-
-@Composable
-@Suppress("LongParameterList")
-private fun libraryDrawer(
-    state: LibraryUiState,
-    scope: kotlinx.coroutines.CoroutineScope,
-    drawerState: dev.komrd.core.designsystem.components.DrawerState,
-    onSelectLibrary: (serverId: String, libraryId: String) -> Unit,
-    onOpenCollection: (Collection) -> Unit,
-    onOpenReadList: (ReadListSummary) -> Unit,
-    onAddServer: () -> Unit,
-) {
-    LibraryBrowserDrawer(
-        state = state,
-        onSelectLibrary = { serverId, libraryId ->
-            onSelectLibrary(serverId, libraryId)
-            scope.launch { drawerState.close() }
-        },
-        onOpenCollection = { collection ->
-            scope.launch { drawerState.close() }
-            onOpenCollection(collection)
-        },
-        onOpenReadList = { readList ->
-            scope.launch { drawerState.close() }
-            onOpenReadList(readList)
-        },
-        onAddServer = {
-            scope.launch { drawerState.close() }
-            onAddServer()
-        },
-        onSelectServer = null,
-    )
-}
-
-@Composable
-@Suppress("LongParameterList")
-private fun LibraryScaffoldContent(
-    state: LibraryUiState,
-    series: LazyPagingItems<Series>,
-    imageLoaderFor: (Server) -> ImageLoader,
-    onRetry: () -> Unit,
-    onAddServer: () -> Unit,
-    onOpenSeries: (Series) -> Unit,
-    onMenuClick: () -> Unit,
-    onSortChanged: (SeriesSort) -> Unit,
-    onFilterChanged: (ReadStatusFilter) -> Unit,
-) {
-    Scaffold(
-        topBar = {
-            LibraryTopBar(
-                state = state,
-                onMenuClick = onMenuClick,
-                onSortChanged = onSortChanged,
-                onFilterChanged = onFilterChanged,
-            )
-        },
-    ) { padding ->
-        LibraryBody(
-            state = state,
-            series = series,
-            imageLoaderFor = imageLoaderFor,
-            onRetry = onRetry,
-            onAddServer = onAddServer,
-            onOpenSeries = onOpenSeries,
-            padding = padding,
-        )
-    }
-}
-
-@Composable
-@Suppress("LongParameterList")
-private fun LibraryTopBar(
-    state: LibraryUiState,
-    onMenuClick: () -> Unit,
-    onSortChanged: (SeriesSort) -> Unit,
-    onFilterChanged: (ReadStatusFilter) -> Unit,
-) {
-    TopBar {
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = onMenuClick) {
-                Icon(
-                    Icons.Default.Menu,
-                    contentDescription = stringResource(R.string.home_menu_content_description),
+        Scaffold(
+            topBar = {
+                LibraryTopBar(
+                    state = state,
+                    onMenuClick = { scope.launch { drawerState.open() } },
+                    onSortChanged = onSortChanged,
+                    onFilterChanged = onFilterChanged,
                 )
-            }
-            Spacer(Modifier.width(12.dp))
-            Text(
-                text = state.selectedLibrary?.name ?: stringResource(R.string.library_title),
-                style = KomrdTheme.typography.h3,
-                modifier = Modifier.weight(1f),
-            )
-            SortDropdown(
-                current = state.currentSort,
-                onSelect = onSortChanged,
-            )
-            FilterDropdown(
-                current = state.readStatusFilter,
-                onSelect = onFilterChanged,
+            },
+        ) { padding ->
+            LibraryBody(
+                state = state,
+                series = series,
+                imageLoaderFor = imageLoaderFor,
+                onRetry = onRetry,
+                onAddServer = onAddServer,
+                onOpenSeries = onOpenSeries,
+                modifier = Modifier.fillMaxSize().padding(padding),
             )
         }
     }
 }
 
 @Composable
-@Suppress("LongParameterList")
+private fun LibraryTopBar(
+    state: LibraryUiState,
+    onMenuClick: () -> Unit,
+    onSortChanged: (SeriesSort) -> Unit,
+    onFilterChanged: (ReadStatusFilter) -> Unit,
+) {
+    ScreenTopBar(title = state.selectedLibrary?.name ?: stringResource(R.string.library_title)) {
+        if (state.selectedLibrary != null) {
+            OptionMenu(
+                icon = KomrdIcons.Sort,
+                description = stringResource(R.string.library_sort_button),
+                options = SeriesSort.entries,
+                current = state.currentSort,
+                labelOf = { seriesSortLabel(it) },
+                onSelect = onSortChanged,
+            )
+            OptionMenu(
+                icon = KomrdIcons.Filter,
+                description = stringResource(R.string.library_filter_button),
+                options = ReadStatusFilter.entries,
+                current = state.readStatusFilter,
+                labelOf = { readStatusFilterLabel(it) },
+                onSelect = onFilterChanged,
+                // 一覧が減っている理由に気付けるようにする。
+                highlighted = state.readStatusFilter != ReadStatusFilter.ALL,
+            )
+        }
+        IconButton(onClick = onMenuClick, variant = IconButtonVariant.Ghost) {
+            Icon(KomrdIcons.Menu, contentDescription = stringResource(R.string.library_menu_content_description))
+        }
+    }
+}
+
+@Suppress("LongParameterList") // 選択肢と表示の指定の集約。
+@Composable
+private fun <T> OptionMenu(
+    icon: ImageVector,
+    description: String,
+    options: List<T>,
+    current: T,
+    labelOf: @Composable (T) -> String,
+    onSelect: (T) -> Unit,
+    highlighted: Boolean = false,
+) {
+    Box {
+        var expanded by remember { mutableStateOf(false) }
+        IconButton(
+            onClick = { expanded = true },
+            variant = if (highlighted) IconButtonVariant.Primary else IconButtonVariant.Ghost,
+        ) {
+            Icon(icon, contentDescription = "$description: ${labelOf(current)}")
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            options.forEach { option ->
+                SelectableDropdownMenuItem(
+                    text = labelOf(option),
+                    selected = option == current,
+                    onClick = {
+                        expanded = false
+                        onSelect(option)
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun LibraryBody(
     state: LibraryUiState,
     series: LazyPagingItems<Series>,
@@ -215,101 +182,28 @@ private fun LibraryBody(
     onRetry: () -> Unit,
     onAddServer: () -> Unit,
     onOpenSeries: (Series) -> Unit,
-    padding: PaddingValues,
+    modifier: Modifier,
 ) {
-    Box(modifier = Modifier.fillMaxSize().padding(padding)) {
-        when {
-            state.loading -> Centered { CircularProgressIndicator() }
-            state.noServer -> NoServerMessage(onAddServer = onAddServer)
-            state.selectedServerError != null ->
-                Centered {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            stringResource(R.string.library_load_error_message),
-                            style = KomrdTheme.typography.body2,
-                        )
-                        Button(
-                            text = stringResource(R.string.retry_button),
-                            variant = ButtonVariant.Ghost,
-                            onClick = onRetry,
-                        )
-                    }
-                }
-            state.selectedLibrary == null ->
-                Centered { Text(stringResource(R.string.library_empty_message)) }
-            state.selectedServer != null ->
-                SeriesGrid(
-                    series = series,
-                    imageLoader = imageLoaderFor(state.selectedServer),
-                    onSeriesClick = onOpenSeries,
-                )
-        }
-    }
-}
-
-@Composable
-private fun SortDropdown(
-    current: SeriesSort,
-    onSelect: (SeriesSort) -> Unit,
-) {
-    Box {
-        var expanded by remember { mutableStateOf(false) }
-        IconButton(onClick = { expanded = true }) {
-            Text(
-                stringResource(R.string.library_sort_button),
-                style = KomrdTheme.typography.label2,
+    when {
+        state.loading -> LoadingIndicator(modifier)
+        state.noServer ->
+            StatusMessage(
+                message = stringResource(R.string.no_server_message),
+                actionLabel = stringResource(R.string.add_server_button),
+                onAction = onAddServer,
+                modifier = modifier,
             )
-        }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            SeriesSort.entries.forEach { sort ->
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            seriesSortLabel(sort),
-                            style = KomrdTheme.typography.body2,
-                            color = if (sort == current) KomrdTheme.colors.primary else KomrdTheme.colors.onSurface,
-                        )
-                    },
-                    onClick = {
-                        onSelect(sort)
-                        expanded = false
-                    },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun FilterDropdown(
-    current: ReadStatusFilter,
-    onSelect: (ReadStatusFilter) -> Unit,
-) {
-    Box {
-        var expanded by remember { mutableStateOf(false) }
-        IconButton(onClick = { expanded = true }) {
-            Text(
-                stringResource(R.string.library_filter_button),
-                style = KomrdTheme.typography.label2,
+        state.selectedServerError != null ->
+            LoadErrorMessage(stringResource(R.string.library_load_error_message), onRetry, modifier)
+        state.selectedLibrary == null -> StatusMessage(stringResource(R.string.library_empty_message), modifier)
+        state.selectedServer != null ->
+            SeriesGrid(
+                series = series,
+                imageLoader = imageLoaderFor(state.selectedServer),
+                onSeriesClick = onOpenSeries,
+                showTitles = false,
+                modifier = modifier,
             )
-        }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            ReadStatusFilter.entries.forEach { filter ->
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            readStatusFilterLabel(filter),
-                            style = KomrdTheme.typography.body2,
-                            color = if (filter == current) KomrdTheme.colors.primary else KomrdTheme.colors.onSurface,
-                        )
-                    },
-                    onClick = {
-                        onSelect(filter)
-                        expanded = false
-                    },
-                )
-            }
-        }
     }
 }
 
@@ -336,28 +230,3 @@ internal fun readStatusFilterLabel(filter: ReadStatusFilter): String =
             ReadStatusFilter.READ -> R.string.read_status_read
         },
     )
-
-@Composable
-private fun NoServerMessage(onAddServer: () -> Unit) {
-    Centered {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(
-                stringResource(R.string.no_server_message),
-                style = KomrdTheme.typography.h3,
-            )
-            Button(
-                text = stringResource(R.string.add_server_button),
-                variant = ButtonVariant.Primary,
-                onClick = onAddServer,
-            )
-        }
-    }
-}
-
-@Composable
-private fun Centered(content: @Composable () -> Unit) {
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { content() }
-}

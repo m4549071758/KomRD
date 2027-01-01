@@ -1,58 +1,41 @@
 package dev.komrd.feature.home
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Menu
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.Alignment
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
+import androidx.paging.LoadState
 import androidx.paging.compose.LazyPagingItems
-import coil3.compose.AsyncImage
+import coil3.ImageLoader
+import dev.komrd.core.designsystem.KomrdIcons
 import dev.komrd.core.designsystem.KomrdTheme
-import dev.komrd.core.designsystem.components.Button
-import dev.komrd.core.designsystem.components.ButtonVariant
 import dev.komrd.core.designsystem.components.DrawerValue
 import dev.komrd.core.designsystem.components.Icon
 import dev.komrd.core.designsystem.components.IconButton
+import dev.komrd.core.designsystem.components.IconButtonVariant
+import dev.komrd.core.designsystem.components.LoadErrorMessage
+import dev.komrd.core.designsystem.components.LoadingIndicator
 import dev.komrd.core.designsystem.components.ModalDrawerSheet
 import dev.komrd.core.designsystem.components.ModalNavigationDrawer
 import dev.komrd.core.designsystem.components.Scaffold
-import dev.komrd.core.designsystem.components.Surface
-import dev.komrd.core.designsystem.components.Text
+import dev.komrd.core.designsystem.components.StatusMessage
+import dev.komrd.core.designsystem.components.cover.coverGlow
 import dev.komrd.core.designsystem.components.rememberDrawerState
-import dev.komrd.core.designsystem.components.topbar.TopBar
+import dev.komrd.core.designsystem.components.topbar.ScreenTopBar
 import dev.komrd.core.model.Book
 import dev.komrd.core.model.Collection
 import dev.komrd.core.model.ReadListSummary
-import dev.komrd.core.model.ReadStatusFilter
-import dev.komrd.core.model.SeriesSort
 import dev.komrd.core.model.Server
 import dev.komrd.feature.library.LibraryBrowserDrawer
 import dev.komrd.feature.library.LibraryUiState
 import kotlinx.coroutines.launch
-
-private val CardWidth = 120.dp
-private const val THUMBNAIL_ASPECT = 0.7f
 
 @Composable
 @Suppress("LongParameterList")
@@ -60,10 +43,12 @@ fun HomeScreen(
     state: HomeUiState,
     inProgress: LazyPagingItems<Book>,
     read: LazyPagingItems<Book>,
-    imageLoaderFor: (Server) -> coil3.ImageLoader,
+    imageLoaderFor: (Server) -> ImageLoader,
     onSelectServer: (String) -> Unit,
     onAddServer: () -> Unit,
     onOpenBook: (serverId: String, bookId: String) -> Unit,
+    onContinueReading: (Book) -> Unit,
+    onBrowseLibrary: () -> Unit,
     onOpenLibrary: (serverId: String, libraryId: String) -> Unit,
     onOpenCollection: (Collection) -> Unit,
     onOpenReadList: (ReadListSummary) -> Unit,
@@ -71,239 +56,138 @@ fun HomeScreen(
 ) {
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
-    val drawerUiState = state.toLibraryDrawerState()
+    val closeDrawer: () -> Unit = { scope.launch { drawerState.close() } }
     ModalNavigationDrawer(
         drawerState = drawerState,
         modifier = modifier,
         drawerContent = {
             ModalDrawerSheet {
                 LibraryBrowserDrawer(
-                    state = drawerUiState,
+                    state = state.toLibraryDrawerState(),
                     onSelectLibrary = { serverId, libraryId ->
+                        closeDrawer()
                         onOpenLibrary(serverId, libraryId)
-                        scope.launch { drawerState.close() }
                     },
                     onOpenCollection = { collection ->
+                        closeDrawer()
                         onOpenCollection(collection)
-                        scope.launch { drawerState.close() }
                     },
                     onOpenReadList = { readList ->
+                        closeDrawer()
                         onOpenReadList(readList)
-                        scope.launch { drawerState.close() }
                     },
                     onAddServer = {
-                        scope.launch { drawerState.close() }
+                        closeDrawer()
                         onAddServer()
                     },
                     onSelectServer = { serverId ->
+                        closeDrawer()
                         onSelectServer(serverId)
-                        scope.launch { drawerState.close() }
                     },
                 )
             }
         },
     ) {
-        HomeScaffoldContent(
+        HomeContent(
             state = state,
             inProgress = inProgress,
             read = read,
             imageLoaderFor = imageLoaderFor,
             onAddServer = onAddServer,
             onOpenBook = onOpenBook,
-            onOpenLibrary = onOpenLibrary,
+            onContinueReading = onContinueReading,
+            onBrowseLibrary = onBrowseLibrary,
             onMenuClick = { scope.launch { drawerState.open() } },
         )
     }
 }
 
-/** Homeの[HomeUiState]をドロワー表示用[LibraryUiState]に詰め替える。Library選択ハイライトはHomeでは持たない。 */
+/** ホームではライブラリの選択状態を持たない。 */
 private fun HomeUiState.toLibraryDrawerState(): LibraryUiState =
     LibraryUiState(
         loading = loading,
         noServer = noServer,
         serverGroups = serverGroups,
         selectedServer = selectedServer,
-        selectedLibrary = null,
-        // Homeではソート/フィルタは適用外（既定値）。
-        currentSort = SeriesSort.TITLE_ASC,
-        readStatusFilter = ReadStatusFilter.ALL,
     )
 
 @Composable
 @Suppress("LongParameterList")
-private fun HomeScaffoldContent(
+private fun HomeContent(
     state: HomeUiState,
     inProgress: LazyPagingItems<Book>,
     read: LazyPagingItems<Book>,
-    imageLoaderFor: (Server) -> coil3.ImageLoader,
+    imageLoaderFor: (Server) -> ImageLoader,
     onAddServer: () -> Unit,
     onOpenBook: (serverId: String, bookId: String) -> Unit,
-    onOpenLibrary: (serverId: String, libraryId: String) -> Unit,
+    onContinueReading: (Book) -> Unit,
+    onBrowseLibrary: () -> Unit,
     onMenuClick: () -> Unit,
 ) {
+    val heroUrl = if (inProgress.itemCount > 0) inProgress.peek(0)?.thumbnailUrl else null
+    var accent by remember(heroUrl) { mutableStateOf<Color?>(null) }
     Scaffold(
+        modifier = Modifier.coverGlow(accent),
+        containerColor = Color.Transparent,
+        contentColor = KomrdTheme.colors.onBackground,
         topBar = {
-            TopBar {
-                HomeTopBarContent(
-                    state = state,
-                    onOpenLibrary = onOpenLibrary,
-                    onMenuClick = onMenuClick,
-                )
+            ScreenTopBar(title = stringResource(R.string.home_title), containerColor = Color.Transparent) {
+                IconButton(onClick = onMenuClick, variant = IconButtonVariant.Ghost) {
+                    Icon(KomrdIcons.Menu, contentDescription = stringResource(R.string.home_menu_content_description))
+                }
             }
         },
     ) { padding ->
-        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
-            when {
-                state.loading -> Unit
-                state.noServer -> NoServer(onAddServer = onAddServer)
-                state.selectedServer != null -> {
-                    val imageLoader = imageLoaderFor(state.selectedServer)
-                    HomeSections(
-                        inProgress = inProgress,
-                        read = read,
-                        imageLoader = imageLoader,
-                        onOpenBook = onOpenBook,
-                    )
-                }
-            }
+        val server = state.selectedServer
+        val contentModifier = Modifier.fillMaxSize().padding(padding)
+        when {
+            state.noServer ->
+                StatusMessage(
+                    message = stringResource(R.string.home_no_server_message),
+                    actionLabel = stringResource(R.string.home_add_server_button),
+                    onAction = onAddServer,
+                    modifier = contentModifier,
+                )
+
+            inProgress.itemCount == 0 && read.itemCount == 0 ->
+                HomePlaceholder(listOf(inProgress, read), onBrowseLibrary, contentModifier)
+
+            server != null ->
+                HomeSections(
+                    inProgress = inProgress,
+                    read = read,
+                    imageLoader = imageLoaderFor(server),
+                    onOpenBook = { onOpenBook(it.serverId, it.id) },
+                    onContinueReading = onContinueReading,
+                    onAccentChanged = { accent = it },
+                    modifier = contentModifier,
+                )
         }
     }
 }
 
+/** 表示できる本が1冊も無いとき。 */
 @Composable
-private fun HomeTopBarContent(
-    state: HomeUiState,
-    onOpenLibrary: (serverId: String, libraryId: String) -> Unit,
-    onMenuClick: () -> Unit,
+private fun HomePlaceholder(
+    sections: List<LazyPagingItems<Book>>,
+    onBrowseLibrary: () -> Unit,
+    modifier: Modifier,
 ) {
-    Row(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        IconButton(onClick = onMenuClick) {
-            Icon(Icons.Default.Menu, contentDescription = stringResource(R.string.home_menu_content_description))
-        }
-        Spacer(Modifier.width(12.dp))
-        Text(
-            text = stringResource(R.string.home_title),
-            style = KomrdTheme.typography.h3,
-            modifier = Modifier.weight(1f),
-        )
-        Button(
-            text = stringResource(R.string.home_library_button),
-            variant = ButtonVariant.Ghost,
-            // サーバ未選択時は空serverIdで遷移→Library側がactiveId/先頭にフォールバック(既存の引数なし遷移と同等)。
-            onClick = { onOpenLibrary(state.selectedServer?.id.orEmpty(), "") },
-        )
-    }
-}
-
-@Composable
-private fun NoServer(onAddServer: () -> Unit) {
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        dev.komrd.core.designsystem.components.Button(
-            text = stringResource(R.string.home_add_server_button),
-            variant = dev.komrd.core.designsystem.components.ButtonVariant.Primary,
-            onClick = onAddServer,
-        )
-    }
-}
-
-@Composable
-private fun HomeSections(
-    inProgress: LazyPagingItems<Book>,
-    read: LazyPagingItems<Book>,
-    imageLoader: coil3.ImageLoader,
-    onOpenBook: (serverId: String, bookId: String) -> Unit,
-) {
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(24.dp),
-    ) {
-        item(key = "header-in-progress") { SectionHeader(stringResource(R.string.home_continue_reading_header)) }
-        item(key = "row-in-progress") {
-            BookRow(
-                items = inProgress,
-                imageLoader = imageLoader,
-                onOpenBook = onOpenBook,
+    val states = sections.map { it.loadState.refresh }
+    when {
+        states.any { it is LoadState.Loading } -> LoadingIndicator(modifier)
+        states.any { it is LoadState.Error } ->
+            LoadErrorMessage(
+                message = stringResource(R.string.home_load_error),
+                onRetry = { sections.forEach { it.retry() } },
+                modifier = modifier,
             )
-        }
-        item(key = "header-read") { SectionHeader(stringResource(R.string.home_recently_read_header)) }
-        item(key = "row-read") {
-            BookRow(
-                items = read,
-                imageLoader = imageLoader,
-                onOpenBook = onOpenBook,
+        else ->
+            StatusMessage(
+                message = stringResource(R.string.home_empty_message),
+                actionLabel = stringResource(R.string.home_browse_library_button),
+                onAction = onBrowseLibrary,
+                modifier = modifier,
             )
-        }
-    }
-}
-
-@Composable
-private fun SectionHeader(title: String) {
-    Text(
-        text = title,
-        style = KomrdTheme.typography.h3,
-        modifier = Modifier.padding(horizontal = 16.dp),
-    )
-}
-
-@Composable
-private fun BookRow(
-    items: LazyPagingItems<Book>,
-    imageLoader: coil3.ImageLoader,
-    onOpenBook: (serverId: String, bookId: String) -> Unit,
-) {
-    LazyRow(
-        contentPadding = PaddingValues(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        items(items.itemCount, key = { idx -> items.peek(idx)?.id ?: idx }) { idx ->
-            val book = items[idx] ?: return@items
-            BookCard(book = book, imageLoader = imageLoader, onClick = { onOpenBook(book.serverId, book.id) })
-        }
-    }
-}
-
-@Composable
-private fun BookCard(
-    book: Book,
-    imageLoader: coil3.ImageLoader,
-    onClick: () -> Unit,
-) {
-    Column(modifier = Modifier.width(CardWidth)) {
-        Surface(
-            onClick = onClick,
-            shape =
-                androidx.compose.foundation.shape
-                    .RoundedCornerShape(12.dp),
-            shadowElevation = 4.dp,
-        ) {
-            AsyncImage(
-                model = book.thumbnailUrl,
-                contentDescription = book.name,
-                imageLoader = imageLoader,
-                contentScale = ContentScale.Crop,
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(THUMBNAIL_ASPECT)
-                        .clip(
-                            androidx.compose.foundation.shape
-                                .RoundedCornerShape(12.dp),
-                        ),
-            )
-        }
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = book.name,
-            style = KomrdTheme.typography.body3,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
     }
 }

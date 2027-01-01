@@ -1,5 +1,6 @@
 package dev.komrd.navigation
 
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -58,6 +59,8 @@ fun KomrdApp() {
         }
     Scaffold(
         bottomBar = { if (isTopLevel) KomrdBottomBar(navController) },
+        // システムバーの余白は各画面が取る。背景を画面の端まで描けるようにする。
+        contentWindowInsets = WindowInsets(0),
     ) { padding ->
         KomrdNavHost(
             navController = navController,
@@ -127,8 +130,10 @@ private fun homeScreen(navController: NavHostController) {
     HomeRoute(
         onAddServer = { navController.navigate(ServersDestination) },
         onOpenBook = navController::openBook,
+        onContinueReading = navController::continueReading,
+        onBrowseLibrary = { navController.switchTab(LibraryDestination()) },
         onOpenLibrary = { serverId, libraryId ->
-            navController.navigate(LibraryDestination(serverId = serverId, libraryId = libraryId))
+            navController.switchTab(LibraryDestination(serverId = serverId, libraryId = libraryId), restore = false)
         },
         onOpenCollection = navController::openCollection,
         onOpenReadList = navController::openReadList,
@@ -243,11 +248,7 @@ private fun KomrdBottomBar(navController: NavHostController) {
             NavigationBarItem(
                 selected = selected,
                 onClick = {
-                    navController.navigate(dest.route) {
-                        popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                        launchSingleTop = true
-                        restoreState = true
-                    }
+                    if (!selected) navController.switchTab(dest.route)
                 },
                 icon = { Icon(dest.icon, contentDescription = label) },
                 label = { Text(label) },

@@ -8,13 +8,17 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.paging.LoadState
 import androidx.paging.compose.collectAsLazyPagingItems
+import dev.komrd.core.model.Book
 import dev.komrd.core.model.Collection
 import dev.komrd.core.model.ReadListSummary
 
+@Suppress("LongParameterList") // 画面遷移のコールバック集約。
 @Composable
 fun HomeRoute(
     onAddServer: () -> Unit,
     onOpenBook: (serverId: String, bookId: String) -> Unit,
+    onContinueReading: (Book) -> Unit,
+    onBrowseLibrary: () -> Unit,
     onOpenLibrary: (serverId: String, libraryId: String) -> Unit,
     onOpenCollection: (Collection) -> Unit,
     onOpenReadList: (ReadListSummary) -> Unit,
@@ -38,6 +42,8 @@ fun HomeRoute(
         onSelectServer = viewModel::onSelectServer,
         onAddServer = onAddServer,
         onOpenBook = onOpenBook,
+        onContinueReading = onContinueReading,
+        onBrowseLibrary = onBrowseLibrary,
         onOpenLibrary = onOpenLibrary,
         onOpenCollection = onOpenCollection,
         onOpenReadList = onOpenReadList,

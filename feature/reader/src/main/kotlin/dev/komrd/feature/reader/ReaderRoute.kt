@@ -1,5 +1,6 @@
 package dev.komrd.feature.reader
 
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -36,6 +37,6 @@ fun ReaderRoute(
         onSetSpreadMode = viewModel::setSpreadMode,
         onSetReadingDirection = viewModel::setReadingDirection,
         onToggleBookmark = viewModel::toggleBookmark,
-        modifier = modifier,
+        modifier = modifier.systemBarsPadding(),
     )
 }

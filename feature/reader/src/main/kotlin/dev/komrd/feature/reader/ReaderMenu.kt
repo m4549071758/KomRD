@@ -5,24 +5,31 @@ package dev.komrd.feature.reader
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -33,28 +40,42 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.ImageLoader
 import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
+import dev.komrd.core.designsystem.KomrdIcons
 import dev.komrd.core.designsystem.KomrdTheme
 import dev.komrd.core.designsystem.components.AlertDialog
 import dev.komrd.core.designsystem.components.Button
 import dev.komrd.core.designsystem.components.ButtonVariant
 import dev.komrd.core.designsystem.components.Icon
-import dev.komrd.core.designsystem.components.IconButton
+import dev.komrd.core.designsystem.components.SelectionDialog
 import dev.komrd.core.designsystem.components.Slider
+import dev.komrd.core.designsystem.components.Surface
 import dev.komrd.core.designsystem.components.Text
-import dev.komrd.core.designsystem.components.topbar.TopBar
-import dev.komrd.core.designsystem.components.topbar.TopBarDefaults
 import dev.komrd.core.model.BookDetail
 import dev.komrd.core.model.BookPageThumbnail
 import dev.komrd.core.model.ReadingDirection
 import dev.komrd.core.model.SpreadMode
 import dev.komrd.core.prefetch.PrefetchState
+
+private val PanelMaxWidth = 560.dp
+private val ThumbnailShape = RoundedCornerShape(6.dp)
+private const val THUMBNAIL_ASPECT = 0.7f
+
+/** しおりの位置。スライダーの無彩色と見分けられる色にする。 */
+private val BookmarkMarkColor = Color(0xFFE08A2B)
 
 @Suppress("LongParameterList") // Compose画面のstate+コールバック集約。既存パターンに倣う。
 @Composable
@@ -77,17 +98,30 @@ fun BoxScope.ReaderOverlayBars(
         visible = visible,
         enter = fadeIn(),
         exit = fadeOut(),
-        modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth(),
+        modifier = Modifier.align(Alignment.TopStart).padding(12.dp),
     ) {
-        ReaderTopBar(title = book.name, onBack = onBack)
+        Surface(
+            onClick = onBack,
+            shape = CircleShape,
+            color = KomrdTheme.colors.background,
+            shadowElevation = 6.dp,
+            modifier = Modifier.size(48.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    KomrdIcons.Back,
+                    contentDescription = stringResource(R.string.reader_navigate_back_content_description),
+                )
+            }
+        }
     }
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(),
-        exit = fadeOut(),
-        modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+        enter = fadeIn() + slideInVertically { it / 4 },
+        exit = fadeOut() + slideOutVertically { it / 4 },
+        modifier = Modifier.align(Alignment.BottomCenter).widthIn(max = PanelMaxWidth).padding(12.dp),
     ) {
-        ReaderBottomBar(
+        ReaderPanel(
             book = book,
             currentPage = currentPage,
             readingDirection = readingDirection,
@@ -103,46 +137,14 @@ fun BoxScope.ReaderOverlayBars(
     }
 }
 
+@Suppress("LongParameterList") // Compose画面のstate+コールバック集約。既存パターンに倣う。
 @Composable
-private fun ReaderTopBar(
-    title: String,
-    onBack: () -> Unit,
-) {
-    TopBar(
-        colors =
-            TopBarDefaults.topBarColors(
-                containerColor = KomrdTheme.colors.surface.copy(alpha = 0.95f),
-            ),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = onBack) {
-                Icon(
-                    Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = stringResource(R.string.reader_navigate_back_content_description),
-                )
-            }
-            Text(
-                text = title,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = KomrdTheme.typography.h3,
-                modifier = Modifier.weight(1f),
-            )
-        }
-    }
-}
-
-@Suppress("LongParameterList", "LongMethod") // Compose下部バーのstate+コールバック集約+しおりUI統合。
-@Composable
-private fun ReaderBottomBar(
+private fun ReaderPanel(
     book: BookDetail,
     currentPage: Int,
     readingDirection: ReadingDirection,
     spreadMode: SpreadMode,
-    prefetchState: dev.komrd.core.prefetch.PrefetchState,
+    prefetchState: PrefetchState,
     imageLoader: ImageLoader?,
     bookmarkedPages: Set<Int>,
     onCurrentPageChanged: (Int) -> Unit,
@@ -150,121 +152,172 @@ private fun ReaderBottomBar(
     onSetReadingDirection: (ReadingDirection) -> Unit,
     onToggleBookmark: () -> Unit,
 ) {
-    var spreadDialog by remember { mutableStateOf(false) }
-    var directionDialog by remember { mutableStateOf(false) }
-    var bookmarkListDialog by remember { mutableStateOf(false) }
-    // 現在ページ(0-based index)→Komga pageNumber(1-based)でしおり有無を判定
-    val currentPageNumber = book.pages.getOrNull(currentPage)?.number ?: (currentPage + 1)
-    val isBookmarked = currentPageNumber in bookmarkedPages
-    Column(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .background(KomrdTheme.colors.surface.copy(alpha = 0.95f))
-                .padding(8.dp),
+    Surface(
+        shape = RoundedCornerShape(26.dp),
+        color = KomrdTheme.colors.background,
+        shadowElevation = 12.dp,
     ) {
-        ReaderSlider(
-            book = book,
-            currentPage = currentPage,
-            imageLoader = imageLoader,
-            bookmarkedPages = bookmarkedPages,
-            onPageChanged = onCurrentPageChanged,
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+        Column(
+            // パネルの余白を押しても、下のページ送りが働かないようにする。
+            modifier =
+                Modifier
+                    .pointerInput(Unit) { detectTapGestures {} }
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    text =
-                        stringResource(
-                            R.string.reader_spread_mode_button_format,
-                            spreadModeLabel(spreadMode),
-                        ),
-                    variant = ButtonVariant.Ghost,
-                    onClick = { spreadDialog = true },
-                )
-                Button(
-                    text =
-                        stringResource(
-                            R.string.reader_reading_direction_button_format,
-                            readingDirectionLabel(readingDirection),
-                        ),
-                    variant = ButtonVariant.Ghost,
-                    onClick = { directionDialog = true },
-                )
-                Button(
-                    text =
-                        stringResource(
-                            if (isBookmarked) {
-                                R.string.reader_bookmark_remove_button
-                            } else {
-                                R.string.reader_bookmark_add_button
-                            },
-                        ),
-                    variant = ButtonVariant.Ghost,
-                    onClick = onToggleBookmark,
-                )
-                Button(
-                    text = stringResource(R.string.reader_bookmark_list_button),
-                    variant = ButtonVariant.Ghost,
-                    onClick = { bookmarkListDialog = true },
-                )
-            }
-
-            PrefetchStatusText(prefetchState)
+            PanelHeader(book, currentPage, prefetchState)
+            ReaderSlider(
+                book = book,
+                currentPage = currentPage,
+                imageLoader = imageLoader,
+                bookmarkedPages = bookmarkedPages,
+                onPageChanged = onCurrentPageChanged,
+            )
+            PanelActions(
+                book = book,
+                currentPage = currentPage,
+                readingDirection = readingDirection,
+                spreadMode = spreadMode,
+                bookmarkedPages = bookmarkedPages,
+                onCurrentPageChanged = onCurrentPageChanged,
+                onSetSpreadMode = onSetSpreadMode,
+                onSetReadingDirection = onSetReadingDirection,
+                onToggleBookmark = onToggleBookmark,
+            )
         }
-    }
-    if (spreadDialog) {
-        SpreadModeDialog(
-            current = spreadMode,
-            onDismiss = { spreadDialog = false },
-            onSelect = { mode ->
-                onSetSpreadMode(mode)
-                spreadDialog = false
-            },
-        )
-    }
-    if (directionDialog) {
-        ReadingDirectionDialog(
-            current = readingDirection,
-            onDismiss = { directionDialog = false },
-            onSelect = { direction ->
-                onSetReadingDirection(direction)
-                directionDialog = false
-            },
-        )
-    }
-    if (bookmarkListDialog) {
-        BookmarkListDialog(
-            book = book,
-            bookmarkedPages = bookmarkedPages,
-            onDismiss = { bookmarkListDialog = false },
-            onJumpToPage = { index ->
-                onCurrentPageChanged(index)
-                bookmarkListDialog = false
-            },
-        )
     }
 }
 
 @Composable
-private fun PrefetchStatusText(prefetchState: PrefetchState) {
-    val statusText =
-        when (prefetchState) {
-            is PrefetchState.Idle -> stringResource(R.string.reader_prefetch_status_idle)
-            is PrefetchState.Running -> {
-                val done = prefetchState.total - prefetchState.remaining
-                "$done/${prefetchState.total}"
-            }
-        }
-    Text(
-        text = stringResource(R.string.reader_prefetch_status_format, statusText),
-        style = KomrdTheme.typography.body3,
-        color = KomrdTheme.colors.textSecondary,
-        modifier = Modifier.padding(end = 8.dp),
-    )
+private fun PanelHeader(
+    book: BookDetail,
+    currentPage: Int,
+    prefetchState: PrefetchState,
+) {
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text = book.name,
+            style = KomrdTheme.typography.h3,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Text("${currentPage + 1} / ${book.pagesCount}", style = KomrdTheme.typography.label1)
+    }
+    if (prefetchState is PrefetchState.Running) {
+        Text(
+            text =
+                stringResource(
+                    R.string.reader_prefetch_progress,
+                    prefetchState.total - prefetchState.remaining,
+                    prefetchState.total,
+                ),
+            style = KomrdTheme.typography.body3,
+            color = KomrdTheme.colors.textSecondary,
+        )
+    }
+}
+
+private enum class PanelDialog { DIRECTION, SPREAD, BOOKMARKS }
+
+@Suppress("LongParameterList", "LongMethod") // 操作4つと、それぞれのダイアログの集約。
+@Composable
+private fun PanelActions(
+    book: BookDetail,
+    currentPage: Int,
+    readingDirection: ReadingDirection,
+    spreadMode: SpreadMode,
+    bookmarkedPages: Set<Int>,
+    onCurrentPageChanged: (Int) -> Unit,
+    onSetSpreadMode: (SpreadMode) -> Unit,
+    onSetReadingDirection: (ReadingDirection) -> Unit,
+    onToggleBookmark: () -> Unit,
+) {
+    var dialog by remember { mutableStateOf<PanelDialog?>(null) }
+    val isBookmarked = (book.pages.getOrNull(currentPage)?.number ?: (currentPage + 1)) in bookmarkedPages
+    Row(modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
+        PanelAction(
+            icon = KomrdIcons.Direction,
+            label = readingDirectionShortLabel(readingDirection),
+            onClick = { dialog = PanelDialog.DIRECTION },
+            description = stringResource(R.string.reader_reading_direction_dialog_title),
+        )
+        PanelAction(
+            icon = KomrdIcons.Spread,
+            label = stringResource(R.string.reader_spread_mode_dialog_title),
+            onClick = { dialog = PanelDialog.SPREAD },
+            description = spreadModeLabel(spreadMode),
+        )
+        PanelAction(
+            icon = if (isBookmarked) KomrdIcons.BookmarkFilled else KomrdIcons.Bookmark,
+            label = stringResource(R.string.reader_bookmark_button),
+            onClick = onToggleBookmark,
+            description =
+                stringResource(
+                    if (isBookmarked) R.string.reader_bookmark_remove_button else R.string.reader_bookmark_add_button,
+                ),
+        )
+        PanelAction(
+            icon = KomrdIcons.BookmarkList,
+            label = stringResource(R.string.reader_bookmark_list_button),
+            onClick = { dialog = PanelDialog.BOOKMARKS },
+        )
+    }
+    val close = { dialog = null }
+    when (dialog) {
+        PanelDialog.DIRECTION ->
+            SelectionDialog(
+                title = stringResource(R.string.reader_reading_direction_dialog_title),
+                options = ReadingDirection.entries,
+                current = readingDirection,
+                labelOf = { readingDirectionLabel(it) },
+                onDismiss = close,
+                onSelect = onSetReadingDirection,
+            )
+        PanelDialog.SPREAD ->
+            SelectionDialog(
+                title = stringResource(R.string.reader_spread_mode_dialog_title),
+                options = SpreadMode.entries,
+                current = spreadMode,
+                labelOf = { spreadModeLabel(it) },
+                onDismiss = close,
+                onSelect = onSetSpreadMode,
+            )
+        PanelDialog.BOOKMARKS ->
+            BookmarkListDialog(
+                book = book,
+                bookmarkedPages = bookmarkedPages,
+                onDismiss = close,
+                onJumpToPage = { index ->
+                    onCurrentPageChanged(index)
+                    close()
+                },
+            )
+        null -> Unit
+    }
+}
+
+/** [description]は、見た目の[label]だけでは分からない状態や効果の読み上げ。 */
+@Composable
+private fun RowScope.PanelAction(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    description: String? = null,
+) {
+    Column(
+        modifier =
+            Modifier
+                .weight(1f)
+                .clip(RoundedCornerShape(14.dp))
+                .clickable(role = Role.Button, onClick = onClick)
+                .semantics { if (description != null) stateDescription = description }
+                .padding(vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Icon(icon, contentDescription = null)
+        Text(label, style = KomrdTheme.typography.body3, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
 }
 
 @Composable
@@ -290,7 +343,7 @@ private fun ReaderSlider(
                     if (idx >= 0) idx else null
                 }.toSet()
         }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+    Column(Modifier.fillMaxWidth()) {
         if (last > 0) {
             BookmarkMarkedSlider(
                 value = effective.toFloat(),
@@ -306,11 +359,6 @@ private fun ReaderSlider(
                 bookmarkIndices = bookmarkIndices,
             )
         }
-        Text(
-            "${currentPage + 1} / $pageCount",
-            modifier = Modifier.padding(vertical = 2.dp),
-            style = KomrdTheme.typography.body3,
-        )
         ThumbnailRow(
             book = book,
             currentPage = currentPage,
@@ -332,7 +380,6 @@ private fun BookmarkMarkedSlider(
 ) {
     val last = valueRange.endInclusive.toInt()
     val density = LocalDensity.current
-    val markerColor = KomrdTheme.colors.primary
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
         Slider(
             value = value,
@@ -353,10 +400,8 @@ private fun BookmarkMarkedSlider(
                     Modifier
                         .align(Alignment.CenterStart)
                         .offset(x = with(density) { xPx.toDp() })
-                        .width(2.dp)
-                        .size(8.dp)
-                        .clip(RoundedCornerShape(1.dp))
-                        .background(markerColor),
+                        .size(width = 4.dp, height = 16.dp)
+                        .background(BookmarkMarkColor, RoundedCornerShape(2.dp)),
             )
         }
     }
@@ -378,7 +423,7 @@ private fun ThumbnailRow(
     val adjustedStart = (end - window).coerceAtLeast(0)
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         for (index in adjustedStart until end) {
             val isCurrent = index == currentPage
@@ -408,7 +453,7 @@ private fun ThumbnailRow(
  * [model]切替で[remember]し直し再取得(スクラブ解除/窓移動で再評価)。
  */
 @Composable
-private fun ThumbnailCell(
+private fun RowScope.ThumbnailCell(
     model: BookPageThumbnail?,
     pageNumber: Int,
     isCurrent: Boolean,
@@ -418,102 +463,33 @@ private fun ThumbnailCell(
     var state by remember(model) {
         mutableStateOf<AsyncImagePainter.State>(AsyncImagePainter.State.Empty)
     }
-    val textColor = if (isCurrent) KomrdTheme.colors.primary else KomrdTheme.colors.onSurface
-    Button(
-        variant = ButtonVariant.PrimaryOutlined,
-        onClick = onClick,
-        modifier = Modifier.padding(vertical = 2.dp),
-        content = {
-            Box(modifier = Modifier.size(40.dp), contentAlignment = Alignment.Center) {
-                if (model != null && imageLoader != null) {
-                    AsyncImage(
-                        model = model,
-                        contentDescription = null,
-                        imageLoader = imageLoader,
-                        onState = { state = it },
-                        modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(4.dp)),
-                    )
-                }
-                if (state !is AsyncImagePainter.State.Success) {
-                    Text("$pageNumber", color = textColor, style = KomrdTheme.typography.body3)
-                }
-            }
-        },
-    )
-}
-
-@Composable
-private fun ReadingDirectionDialog(
-    current: ReadingDirection,
-    onDismiss: () -> Unit,
-    onSelect: (ReadingDirection) -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.reader_reading_direction_dialog_title)) },
-        text = {
-            Column {
-                ReadingDirection.entries.forEach { direction ->
-                    val label = readingDirectionLabel(direction)
-                    Button(
-                        text =
-                            if (direction == current) {
-                                stringResource(R.string.reader_selected_item_format, label)
-                            } else {
-                                label
-                            },
-                        variant = ButtonVariant.PrimaryOutlined,
-                        onClick = { onSelect(direction) },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                text = stringResource(R.string.reader_dialog_close_button),
-                variant = ButtonVariant.Ghost,
-                onClick = onDismiss,
+    val colors = KomrdTheme.colors
+    val outline = if (isCurrent) colors.primary else colors.outline
+    Box(
+        modifier =
+            Modifier
+                .weight(1f)
+                .aspectRatio(THUMBNAIL_ASPECT)
+                .clip(ThumbnailShape)
+                .background(colors.surface)
+                .border(if (isCurrent) 2.dp else 1.dp, outline, ThumbnailShape)
+                .clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (model != null && imageLoader != null) {
+            AsyncImage(
+                model = model,
+                contentDescription = stringResource(R.string.reader_bookmark_jump_to_page_button_format, pageNumber),
+                imageLoader = imageLoader,
+                contentScale = ContentScale.Crop,
+                onState = { state = it },
+                modifier = Modifier.fillMaxSize(),
             )
-        },
-    )
-}
-
-@Composable
-private fun SpreadModeDialog(
-    current: SpreadMode,
-    onDismiss: () -> Unit,
-    onSelect: (SpreadMode) -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.reader_spread_mode_dialog_title)) },
-        text = {
-            Column {
-                SpreadMode.entries.forEach { mode ->
-                    val label = spreadModeLabel(mode)
-                    Button(
-                        text =
-                            if (mode == current) {
-                                stringResource(R.string.reader_selected_item_format, label)
-                            } else {
-                                label
-                            },
-                        variant = ButtonVariant.PrimaryOutlined,
-                        onClick = { onSelect(mode) },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                text = stringResource(R.string.reader_dialog_close_button),
-                variant = ButtonVariant.Ghost,
-                onClick = onDismiss,
-            )
-        },
-    )
+        }
+        if (state !is AsyncImagePainter.State.Success) {
+            Text("$pageNumber", color = colors.textSecondary, style = KomrdTheme.typography.body3)
+        }
+    }
 }
 
 @Composable
@@ -524,6 +500,17 @@ private fun readingDirectionLabel(direction: ReadingDirection): String =
         ReadingDirection.VERTICAL -> stringResource(R.string.reader_reading_direction_vertical)
         ReadingDirection.WEBTOON -> stringResource(R.string.reader_reading_direction_webtoon)
     }
+
+@Composable
+private fun readingDirectionShortLabel(direction: ReadingDirection): String =
+    stringResource(
+        when (direction) {
+            ReadingDirection.LEFT_TO_RIGHT -> R.string.reader_direction_short_ltr
+            ReadingDirection.RIGHT_TO_LEFT -> R.string.reader_direction_short_rtl
+            ReadingDirection.VERTICAL -> R.string.reader_direction_short_vertical
+            ReadingDirection.WEBTOON -> R.string.reader_direction_short_webtoon
+        },
+    )
 
 @Composable
 private fun spreadModeLabel(mode: SpreadMode): String =

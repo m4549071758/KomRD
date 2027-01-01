@@ -116,10 +116,13 @@ fun ReaderScreen(
             }
         }
         if (ready != null) {
-            PrefetchIndicator(
-                state = ready.prefetchState,
-                modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
-            )
+            // メニューの表示中は、同じ内容をメニューの中に出す。
+            if (!menuVisible) {
+                PrefetchIndicator(
+                    state = ready.prefetchState,
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+                )
+            }
             ReaderOverlayBars(
                 visible = menuVisible,
                 book = ready.book,

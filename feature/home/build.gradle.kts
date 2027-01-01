@@ -2,6 +2,7 @@ plugins {
     id("dev.komrd.android.library")
     id("dev.komrd.android.compose")
     id("dev.komrd.android.hilt")
+    id("dev.komrd.android.screenshot")
 }
 
 android {
