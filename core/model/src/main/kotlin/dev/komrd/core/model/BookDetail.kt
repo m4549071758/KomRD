@@ -25,6 +25,10 @@ data class BookPage(
     val height: Int? = null,
     val sizeBytes: Long? = null,
 ) {
+    /** 幅と高さの両方が分かっているか。 */
+    val hasDimensions: Boolean
+        get() = width != null && height != null
+
     val isWide: Boolean
         get() = width != null && height != null && width > height
 }

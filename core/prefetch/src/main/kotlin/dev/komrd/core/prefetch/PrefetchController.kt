@@ -9,11 +9,11 @@ import kotlinx.coroutines.flow.StateFlow
 interface PrefetchController {
     val state: StateFlow<PrefetchState>
 
-    /** 現在[start]で束縛中のserverId。未start時はnull。 */
-    val boundServerId: String?
-
-    /** 現在[start]で束縛中のbookId。未start時はnull。 */
-    val boundBookId: String?
+    /** [start]した本が、[server]の今の利用者が読む[bookId]か。違うサーバや利用者に同じIDの本があり得る。 */
+    fun isBoundTo(
+        server: Server,
+        bookId: String,
+    ): Boolean
 
     /** 破棄してはいけない範囲。未start時はnull。 */
     val protectedWindow: ProtectedWindow? get() = null
@@ -33,7 +33,7 @@ interface PrefetchController {
 
     /** [bookId]を先読み中なら、その続きの巻を差し替える。 */
     fun setNextBooks(
-        serverId: String,
+        server: Server,
         bookId: String,
         nextBooks: List<NextBook>,
     )

@@ -24,6 +24,7 @@ import dev.komrd.core.prefetch.PrefetchContext
 import dev.komrd.core.prefetch.PrefetchContextStore
 import dev.komrd.core.prefetch.PrefetchController
 import dev.komrd.core.prefetch.PrefetchState
+import dev.komrd.core.prefetch.ReadingPrefetcher
 import dev.komrd.core.sync.EpubProgressSyncEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -363,16 +364,20 @@ class EpubReaderViewModelTest {
         prefetchContextStore: PrefetchContextStore = FakePrefetchContextStore(),
         nextBookResolver: NextBookResolver = FakeNextBookResolver(),
         prefetchStore: PrefetchStore = EmptyPrefetchStore(),
-    ): EpubReaderViewModel =
-        EpubReaderViewModel(
+    ): EpubReaderViewModel {
+        val policy = BackgroundFetchPolicy(prefetchSettingsStore, NoOpNetworkPolicy)
+        return EpubReaderViewModel(
             serverRepository = serverRepository,
             epubRepository = epubRepository,
             epubProgressSyncEngine = epubProgressSyncEngine,
-            prefetchController = prefetchController,
-            prefetchSettingsStore = prefetchSettingsStore,
-            prefetchContextStore = prefetchContextStore,
-            nextBookResolver = nextBookResolver,
-            backgroundFetchPolicy = BackgroundFetchPolicy(prefetchSettingsStore, NoOpNetworkPolicy),
+            readingPrefetcher =
+                ReadingPrefetcher(
+                    controller = prefetchController,
+                    settingsStore = prefetchSettingsStore,
+                    contextStore = prefetchContextStore,
+                    nextBookResolver = nextBookResolver,
+                    backgroundFetchPolicy = policy,
+                ),
             resourceLoader =
                 EpubResourceLoader(
                     clientFactory = KomgaClientFactory(trustStore = InMemoryServerTrustStore()),
@@ -382,6 +387,7 @@ class EpubReaderViewModelTest {
                 ),
             applicationScope = CoroutineScope(testDispatcher),
         )
+    }
 
     private fun server() =
         Server(
@@ -528,9 +534,13 @@ private class FakePrefetchSettingsStore : PrefetchSettingsStore {
 
 internal class FakePrefetchController : PrefetchController {
     override val state: StateFlow<PrefetchState> = MutableStateFlow(PrefetchState.Idle)
-    override val boundServerId: String? = null
-    override var boundBookId: String? = null
-        private set
+    private var bound: Pair<String, String>? = null
+
+    override fun isBoundTo(
+        server: Server,
+        bookId: String,
+    ): Boolean = bound == server.id to bookId
+
     val pageChangedCalls = mutableListOf<Int>()
 
     override suspend fun start(
@@ -540,13 +550,13 @@ internal class FakePrefetchController : PrefetchController {
         nextBooks: List<dev.komrd.core.model.NextBook>,
         epubManifest: EpubManifest?,
     ) {
-        boundBookId = currentBook.id
+        bound = server.id to currentBook.id
     }
 
     val nextBookIds = mutableListOf<String>()
 
     override fun setNextBooks(
-        serverId: String,
+        server: Server,
         bookId: String,
         nextBooks: List<dev.komrd.core.model.NextBook>,
     ) {

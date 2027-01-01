@@ -97,25 +97,31 @@ class ReaderRepositoryImpl(
             val pages = book.pages.toMutableList()
             val missing =
                 (pages.indices.drop(fromIndex) + pages.indices.take(fromIndex).reversed())
-                    .filter { pages[it].width == null || pages[it].height == null }
+                    .filterNot { pages[it].hasDimensions }
+            var failuresInRow = 0
             for (indices in missing.chunked(DIMENSION_PARALLELISM)) {
-                val resolved =
+                val results =
                     coroutineScope {
                         indices
                             .map { async { dimensionResolver.resolve(client, book, pages[it], cachedOnly) } }
                             .awaitAll()
                     }
-                if (resolved.all { it.width == null }) {
-                    // 圏外などで1件も取得できなければ、残りも同じ結果になる。
-                    if (cachedOnly) continue else return@flow
+                val found = results.filterIsInstance<PageDimensionResult.Found>()
+                failuresInRow = if (found.isEmpty()) failuresInRow + results.size else 0
+                val isBlocked = results.all { it == PageDimensionResult.Blocked }
+                // サーバの不調でどのページも失敗するときに、全ページ分の要求を送り続けない。
+                if (isBlocked || (!cachedOnly && failuresInRow >= MAX_FAILURES_IN_ROW)) return@flow
+                if (found.isEmpty()) continue
+                indices.zip(results).forEach { (index, result) ->
+                    if (result is PageDimensionResult.Found) pages[index] = result.page
                 }
-                indices.zip(resolved).forEach { (index, page) -> pages[index] = page }
                 emit(pages.toList())
             }
         }
 
     private companion object {
         const val DIMENSION_PARALLELISM = 2
+        const val MAX_FAILURES_IN_ROW = 20
     }
 }
 

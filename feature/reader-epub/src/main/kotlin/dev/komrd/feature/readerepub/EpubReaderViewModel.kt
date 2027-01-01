@@ -7,18 +7,13 @@ import dev.komrd.core.common.error.KomgaError
 import dev.komrd.core.common.result.KomgaResult
 import dev.komrd.core.data.epub.EpubRepository
 import dev.komrd.core.data.epub.EpubResourceLoader
-import dev.komrd.core.data.prefetch.NextBookResolver
 import dev.komrd.core.data.server.ServerRepository
-import dev.komrd.core.datastore.PrefetchSettingsStore
 import dev.komrd.core.model.BookDetail
 import dev.komrd.core.model.EpubLocator
 import dev.komrd.core.model.EpubManifest
 import dev.komrd.core.model.Server
-import dev.komrd.core.prefetch.BackgroundFetchPolicy
-import dev.komrd.core.prefetch.PrefetchContext
-import dev.komrd.core.prefetch.PrefetchContextStore
-import dev.komrd.core.prefetch.PrefetchController
 import dev.komrd.core.prefetch.PrefetchState
+import dev.komrd.core.prefetch.ReadingPrefetcher
 import dev.komrd.core.prefetch.di.ApplicationScope
 import dev.komrd.core.sync.EpubProgressSyncEngine
 import kotlinx.coroutines.CoroutineScope
@@ -29,7 +24,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.io.File
 import javax.inject.Inject
@@ -59,11 +53,7 @@ class EpubReaderViewModel
         private val serverRepository: ServerRepository,
         private val epubRepository: EpubRepository,
         private val epubProgressSyncEngine: EpubProgressSyncEngine,
-        private val prefetchController: PrefetchController,
-        private val prefetchSettingsStore: PrefetchSettingsStore,
-        private val prefetchContextStore: PrefetchContextStore,
-        private val nextBookResolver: NextBookResolver,
-        private val backgroundFetchPolicy: BackgroundFetchPolicy,
+        private val readingPrefetcher: ReadingPrefetcher,
         private val resourceLoader: EpubResourceLoader,
         @ApplicationScope private val applicationScope: CoroutineScope,
     ) : ViewModel(),
@@ -92,7 +82,6 @@ class EpubReaderViewModel
 
         // M4: 実行文脈保存キュー。章インデックスをdebounceしてPrefetchContextStoreへ保存。
         private val contextSaveFlow = MutableStateFlow<Int?>(null)
-        private var savedContext: PrefetchContext? = null
 
         init {
             // 進捗同期: settleFlowを章インデックス+totalProgressionでdistinctしてdebounce → PUT。
@@ -110,11 +99,7 @@ class EpubReaderViewModel
                     .filterNotNull()
                     .debounce(CONTEXT_SAVE_DEBOUNCE_MS)
                     .distinctUntilChanged()
-                    .collect { chapterIndex ->
-                        val ctx = savedContext?.copy(currentPage = chapterIndex) ?: return@collect
-                        savedContext = ctx
-                        prefetchContextStore.save(ctx)
-                    }
+                    .collect { chapterIndex -> readingPrefetcher.savePosition(chapterIndex) }
             }
         }
 
@@ -157,8 +142,7 @@ class EpubReaderViewModel
             uiStateFlow.value = current.copy(currentChapterIndex = clamped, locator = locator)
             enqueueSync(locator)
             contextSaveFlow.value = clamped
-            // startが済むまでは前に読んでいたBookに束縛されている。現在位置はstart時に渡す。
-            if (prefetchController.boundBookId == current.book.id) prefetchController.onPageChanged(clamped)
+            loadedServer?.let { readingPrefetcher.onPageChanged(it, current.book.id, clamped) }
         }
 
         /** 次章へ。 */
@@ -325,62 +309,14 @@ class EpubReaderViewModel
             readListId: String?,
         ) {
             prefetchStateJob?.cancel()
-            if (!prefetchSettingsStore.enabled.first()) {
-                prefetchController.stop()
-                prefetchContextStore.clear()
-                savedContext = null
-                return
-            }
-            // 続きの巻は分かり次第加える。
-            val ctx =
-                PrefetchContext(
-                    serverId = server.id,
-                    bookId = book.id,
-                    currentPage = currentChapterIndex(),
-                    nextBooks = emptyList(),
-                    accountKey = server.accountKey,
-                )
-            savedContext = ctx
-            prefetchContextStore.save(ctx)
-
-            val alreadyRunningSameBook =
-                prefetchController.boundBookId == book.id &&
-                    prefetchController.state.value is PrefetchState.Running
-
             prefetchStateJob =
                 viewModelScope.launch {
-                    prefetchController.state.collect { state ->
+                    readingPrefetcher.state.collect { state ->
                         val current = uiStateFlow.value as? EpubReaderUiState.Ready
-                        if (current != null) {
-                            uiStateFlow.value = current.copy(prefetchState = state)
-                        }
+                        if (current != null) uiStateFlow.value = current.copy(prefetchState = state)
                     }
                 }
-
-            if (alreadyRunningSameBook) {
-                prefetchController.onPageChanged(currentChapterIndex())
-            } else {
-                prefetchController.start(server, book, currentChapterIndex(), nextBooks = emptyList(), manifest)
-            }
-            addNextBooks(server, book, readListId)
-        }
-
-        /** 続きの巻を調べて先読みに加える。復元時に調べ直さずに済むよう、実行文脈にも残す。 */
-        private suspend fun addNextBooks(
-            server: Server,
-            book: BookDetail,
-            readListId: String?,
-        ) {
-            val count = prefetchSettingsStore.nextBooks.first()
-            if (count <= 0) return
-            backgroundFetchPolicy.allowed.first { it }
-            val resolved = nextBookResolver.resolve(server, book.id, readListId, count)
-            val nextBooks = (resolved as? KomgaResult.Success)?.value.orEmpty()
-            val context = savedContext?.copy(nextBooks = nextBooks)
-            if (nextBooks.isEmpty() || context == null) return
-            prefetchController.setNextBooks(server.id, book.id, nextBooks)
-            savedContext = context
-            prefetchContextStore.save(context)
+            readingPrefetcher.follow(server, book, readListId, manifest) { currentChapterIndex() }
         }
 
         private fun currentChapterIndex(): Int {

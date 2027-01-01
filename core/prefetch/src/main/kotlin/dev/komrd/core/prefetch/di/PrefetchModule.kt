@@ -114,6 +114,7 @@ object PrefetchModule {
             evictor = evictor,
             enabledFlow = settingsStore.enabled,
             parallelismFlow = settingsStore.parallelism,
+            nextBooksLimitFlow = settingsStore.nextBooks,
             backoff = backoff,
             dispatcher = dispatcher,
             epubRepository = epubRepository,

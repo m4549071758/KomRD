@@ -36,6 +36,7 @@ import dev.komrd.core.prefetch.PrefetchContext
 import dev.komrd.core.prefetch.PrefetchContextStore
 import dev.komrd.core.prefetch.PrefetchController
 import dev.komrd.core.prefetch.PrefetchState
+import dev.komrd.core.prefetch.ReadingPrefetcher
 import dev.komrd.core.sync.PendingPage
 import dev.komrd.core.sync.ReadProgressSyncEngine
 import kotlinx.coroutines.CoroutineScope
@@ -734,8 +735,15 @@ class ReaderViewModelTest {
         nextBookResolver: NextBookResolver = FakeNextBookResolver(),
         network: Flow<NetworkDecision> = flowOf(NetworkDecision.Run),
         bookmarkRepository: BookmarkRepository = FakeBookmarkRepository(),
-    ): ReaderViewModel =
-        ReaderViewModel(
+    ): ReaderViewModel {
+        val policy =
+            BackgroundFetchPolicy(
+                prefetchSettingsStore,
+                object : NetworkPolicy {
+                    override val decisions = network
+                },
+            )
+        return ReaderViewModel(
             serverRepository = serverRepository,
             readerRepository = readerRepository,
             readingDirectionStore = readingDirectionStore,
@@ -753,20 +761,19 @@ class ReaderViewModelTest {
                     trimmer = { _, _, _ -> },
                 ),
             readProgressSyncEngine = readProgressSyncEngine,
-            prefetchController = prefetchController,
-            prefetchSettingsStore = prefetchSettingsStore,
-            prefetchContextStore = prefetchContextStore,
-            nextBookResolver = nextBookResolver,
-            backgroundFetchPolicy =
-                BackgroundFetchPolicy(
-                    prefetchSettingsStore,
-                    object : NetworkPolicy {
-                        override val decisions = network
-                    },
+            readingPrefetcher =
+                ReadingPrefetcher(
+                    controller = prefetchController,
+                    settingsStore = prefetchSettingsStore,
+                    contextStore = prefetchContextStore,
+                    nextBookResolver = nextBookResolver,
+                    backgroundFetchPolicy = policy,
                 ),
+            backgroundFetchPolicy = policy,
             bookmarkRepository = bookmarkRepository,
             applicationScope = CoroutineScope(testDispatcher),
         )
+    }
 
     private fun server() =
         Server(
@@ -919,10 +926,12 @@ internal class FakePrefetchController(
     private val stateFlow: StateFlow<PrefetchState> = MutableStateFlow(PrefetchState.Idle),
 ) : PrefetchController {
     override val state: StateFlow<PrefetchState> = stateFlow
-    override var boundServerId: String? = null
-        private set
-    override var boundBookId: String? = null
-        private set
+    private var bound: Pair<String, String>? = null
+
+    override fun isBoundTo(
+        server: Server,
+        bookId: String,
+    ): Boolean = bound == server.id to bookId
 
     /** start / onPageChangedで渡されたページ番号。 */
     val pageNumbers = mutableListOf<Int>()
@@ -934,15 +943,14 @@ internal class FakePrefetchController(
         nextBooks: List<dev.komrd.core.model.NextBook>,
         epubManifest: dev.komrd.core.model.EpubManifest?,
     ) {
-        boundServerId = server.id
-        boundBookId = currentBook.id
+        bound = server.id to currentBook.id
         pageNumbers += currentPageNumber
     }
 
     val nextBookIds = mutableListOf<String>()
 
     override fun setNextBooks(
-        serverId: String,
+        server: Server,
         bookId: String,
         nextBooks: List<dev.komrd.core.model.NextBook>,
     ) {

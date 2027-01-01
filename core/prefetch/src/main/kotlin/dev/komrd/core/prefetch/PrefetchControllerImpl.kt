@@ -48,6 +48,7 @@ class PrefetchControllerImpl(
     private val evictor: PrefetchEvictor = NoOpPrefetchEvictor,
     private val enabledFlow: Flow<Boolean> = flowOf(true),
     private val parallelismFlow: Flow<Int> = flowOf(PrefetchController.DEFAULT_PARALLELISM),
+    private val nextBooksLimitFlow: Flow<Int> = flowOf(Int.MAX_VALUE),
     private val backoff: BackoffConfig = BackoffConfig(),
     @ApplicationScope private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val epubRepository: EpubRepository? = null,
@@ -59,12 +60,23 @@ class PrefetchControllerImpl(
     private class Session(
         val server: Server,
         val book: BookDetail,
-        @Volatile var nextBooks: List<NextBook>,
+        @Volatile var resolvedNextBooks: List<NextBook>,
+        @Volatile var nextBooksLimit: Int,
         @Volatile var pageNumber: Int,
         // 画像系はnull。manifest取得失敗時もnullでEPUB prefetchをスキップ(表示は継続)。
         @Volatile var epubManifest: EpubManifest?,
     ) {
         val isEpub: Boolean get() = book.mediaProfile.isEpub
+        val nextBooks: List<NextBook> get() = resolvedNextBooks.take(nextBooksLimit)
+
+        fun isFor(
+            server: Server,
+            bookId: String,
+        ): Boolean {
+            val sameAccount = this.server.id == server.id && this.server.accountKey == server.accountKey
+            return sameAccount && book.id == bookId
+        }
+
         val jobs = mutableListOf<Job>()
         var replanJob: Job? = null
 
@@ -96,8 +108,11 @@ class PrefetchControllerImpl(
     private val _state = MutableStateFlow<PrefetchState>(PrefetchState.Idle)
     override val state: StateFlow<PrefetchState> = _state.asStateFlow()
 
-    override val boundServerId: String? get() = session?.server?.id
-    override val boundBookId: String? get() = session?.book?.id
+    override fun isBoundTo(
+        server: Server,
+        bookId: String,
+    ): Boolean = session?.isFor(server, bookId) == true
+
     override val protectedWindow: ProtectedWindow? get() = session?.let(::windowOf)
 
     private val paused = MutableStateFlow(false)
@@ -115,13 +130,15 @@ class PrefetchControllerImpl(
         }
         // 並列数は設定Flowから最新を取得し、セッション開始時に設定変更を反映する。
         val parallelism = parallelismFlow.first().coerceAtLeast(1)
-        val started = Session(server, currentBook, nextBooks, currentPageNumber, epubManifest)
+        val nextBooksLimit = nextBooksLimitFlow.first()
+        val started = Session(server, currentBook, nextBooks, nextBooksLimit, currentPageNumber, epubManifest)
         val preparing =
             synchronized(lock) {
                 stop()
                 session = started
                 started.jobs += scope.launch { followNetwork(started) }
                 started.jobs += scope.launch { stopWhenDisabled(started) }
+                started.jobs += scope.launch { followNextBooksLimit(started) }
                 repeat(parallelism) { started.jobs += scope.launch { workerLoop(started) } }
                 started.jobs += scope.launch { loadNextManifests(started) }
                 // 呼出元の画面が先に閉じても、準備は最後まで進める。
@@ -165,19 +182,36 @@ class PrefetchControllerImpl(
     }
 
     override fun setNextBooks(
-        serverId: String,
+        server: Server,
         bookId: String,
         nextBooks: List<NextBook>,
     ) {
         synchronized(lock) {
-            val current = session?.takeIf { it.server.id == serverId && it.book.id == bookId }
-            if (current == null || current.nextBooks == nextBooks) return
-            current.nextBooks = nextBooks
-            current.jobs +=
-                scope.launch {
-                    replan(current)
-                    loadNextManifests(current)
+            val current = session?.takeIf { it.isFor(server, bookId) }
+            if (current == null || current.resolvedNextBooks == nextBooks) return
+            current.resolvedNextBooks = nextBooks
+            replanNextBooks(current)
+        }
+    }
+
+    /** [lock]保持中に呼ぶ。 */
+    private fun replanNextBooks(session: Session) {
+        session.jobs +=
+            scope.launch {
+                replan(session)
+                loadNextManifests(session)
+            }
+    }
+
+    /** 読書画面を閉じた後に冊数を減らされても、余った巻を取得し続けない。 */
+    private suspend fun followNextBooksLimit(session: Session) {
+        nextBooksLimitFlow.collect { limit ->
+            synchronized(lock) {
+                if (this.session === session && session.nextBooksLimit != limit) {
+                    session.nextBooksLimit = limit
+                    replanNextBooks(session)
                 }
+            }
         }
     }
 

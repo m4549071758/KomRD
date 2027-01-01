@@ -8,10 +8,8 @@ import dev.komrd.core.common.error.KomgaError
 import dev.komrd.core.common.result.KomgaResult
 import dev.komrd.core.data.bookmark.BookmarkRepository
 import dev.komrd.core.data.library.KomgaImageLoaders
-import dev.komrd.core.data.prefetch.NextBookResolver
 import dev.komrd.core.data.reader.ReaderRepository
 import dev.komrd.core.data.server.ServerRepository
-import dev.komrd.core.datastore.PrefetchSettingsStore
 import dev.komrd.core.datastore.ReadingDirectionStore
 import dev.komrd.core.datastore.SpreadModeStore
 import dev.komrd.core.model.BookDetail
@@ -20,10 +18,8 @@ import dev.komrd.core.model.ReadingDirection
 import dev.komrd.core.model.Server
 import dev.komrd.core.model.SpreadMode
 import dev.komrd.core.prefetch.BackgroundFetchPolicy
-import dev.komrd.core.prefetch.PrefetchContext
-import dev.komrd.core.prefetch.PrefetchContextStore
-import dev.komrd.core.prefetch.PrefetchController
 import dev.komrd.core.prefetch.PrefetchState
+import dev.komrd.core.prefetch.ReadingPrefetcher
 import dev.komrd.core.prefetch.di.ApplicationScope
 import dev.komrd.core.sync.PendingPage
 import dev.komrd.core.sync.ReadProgressSyncEngine
@@ -78,10 +74,7 @@ class ReaderViewModel
         private val spreadModeStore: SpreadModeStore,
         private val imageLoaders: KomgaImageLoaders,
         private val readProgressSyncEngine: ReadProgressSyncEngine,
-        private val prefetchController: PrefetchController,
-        private val prefetchSettingsStore: PrefetchSettingsStore,
-        private val prefetchContextStore: PrefetchContextStore,
-        private val nextBookResolver: NextBookResolver,
+        private val readingPrefetcher: ReadingPrefetcher,
         private val backgroundFetchPolicy: BackgroundFetchPolicy,
         private val bookmarkRepository: BookmarkRepository,
         @ApplicationScope private val applicationScope: CoroutineScope,
@@ -141,7 +134,6 @@ class ReaderViewModel
 
         // M4: 実行文脈保存キュー。ページ番号(BookPage.number)をdebounceしてPrefetchContextStoreへ保存。
         private val contextSaveFlow = MutableStateFlow<Int?>(null)
-        private var savedContext: PrefetchContext? = null
 
         init {
             // グローバル既定(③)変更を監視。現Bookが②Series値を持たない場合のみReady.readingDirectionをlive更新
@@ -170,11 +162,7 @@ class ReaderViewModel
                     .filterNotNull()
                     .debounce(CONTEXT_SAVE_DEBOUNCE_MS)
                     .distinctUntilChanged()
-                    .collect { page ->
-                        val ctx = savedContext?.copy(currentPage = page) ?: return@collect
-                        savedContext = ctx
-                        prefetchContextStore.save(ctx)
-                    }
+                    .collect { page -> readingPrefetcher.savePosition(page) }
             }
         }
 
@@ -223,8 +211,7 @@ class ReaderViewModel
             uiStateFlow.value = current.copy(currentPage = first)
             val pageNumber = current.book.pageNumberAt(first)
             contextSaveFlow.value = pageNumber
-            // startが済むまでは前に読んでいたBookに束縛されている。現在位置はstart時に渡す。
-            if (prefetchController.isBoundTo(current.book)) prefetchController.onPageChanged(pageNumber)
+            readingPrefetcher.onPageChanged(current.server, current.book.id, pageNumber)
         }
 
         fun setSpreadMode(mode: SpreadMode) {
@@ -263,11 +250,6 @@ class ReaderViewModel
         }
 
         private fun BookDetail.pageNumberAt(index: Int): Int = pages.getOrNull(index)?.number ?: (index + 1)
-
-        private fun PrefetchController.isBoundTo(book: BookDetail): Boolean {
-            val sameServer = boundServerId == book.serverId
-            return sameServer && boundBookId == book.id
-        }
 
         private fun load(
             serverId: String,
@@ -380,8 +362,6 @@ class ReaderViewModel
             uiStateFlow.value = current.copy(book = current.book.copy(pages = current.book.pages.mapIndexed(transform)))
         }
 
-        private val BookPage.hasDimensions: Boolean get() = width != null && height != null
-
         private fun needsDimensions(
             direction: ReadingDirection,
             spreadMode: SpreadMode,
@@ -398,65 +378,14 @@ class ReaderViewModel
             readListId: String?,
         ) {
             prefetchStateJob?.cancel()
-
-            if (!prefetchSettingsStore.enabled.first()) {
-                prefetchController.stop()
-                prefetchContextStore.clear()
-                savedContext = null
-                return
-            }
-
-            // 続きの巻は分かり次第加える。
-            val ctx =
-                PrefetchContext(
-                    serverId = server.id,
-                    bookId = book.id,
-                    currentPage = currentPageNumber(book),
-                    nextBooks = emptyList(),
-                    accountKey = server.accountKey,
-                )
-            savedContext = ctx
-            prefetchContextStore.save(ctx)
-
-            // 同一Bookで既に稼働中（バックグラウンド継続中の再bind等）ならstartを省略し、状態観測だけ再開。
-            val alreadyRunningSameBook =
-                prefetchController.isBoundTo(book) &&
-                    prefetchController.state.value is PrefetchState.Running
-
             prefetchStateJob =
                 viewModelScope.launch {
-                    prefetchController.state.collect { state ->
+                    readingPrefetcher.state.collect { state ->
                         val current = uiStateFlow.value as? ReaderUiState.Ready
-                        if (current != null) {
-                            uiStateFlow.value = current.copy(prefetchState = state)
-                        }
+                        if (current != null) uiStateFlow.value = current.copy(prefetchState = state)
                     }
                 }
-
-            if (alreadyRunningSameBook) {
-                prefetchController.onPageChanged(currentPageNumber(book))
-            } else {
-                prefetchController.start(server, book, currentPageNumber(book), nextBooks = emptyList())
-            }
-            addNextBooks(server, book, readListId)
-        }
-
-        /** 続きの巻を調べて先読みに加える。復元時に調べ直さずに済むよう、実行文脈にも残す。 */
-        private suspend fun addNextBooks(
-            server: Server,
-            book: BookDetail,
-            readListId: String?,
-        ) {
-            val count = prefetchSettingsStore.nextBooks.first()
-            if (count <= 0) return
-            backgroundFetchPolicy.allowed.first { it }
-            val resolved = nextBookResolver.resolve(server, book.id, readListId, count)
-            val nextBooks = (resolved as? KomgaResult.Success)?.value.orEmpty()
-            val context = savedContext?.copy(nextBooks = nextBooks)
-            if (nextBooks.isEmpty() || context == null) return
-            prefetchController.setNextBooks(server.id, book.id, nextBooks)
-            savedContext = context
-            prefetchContextStore.save(context)
+            readingPrefetcher.follow(server, book, readListId) { currentPageNumber(book) }
         }
 
         private fun currentPageNumber(book: BookDetail): Int = book.pageNumberAt(visiblePages.first)

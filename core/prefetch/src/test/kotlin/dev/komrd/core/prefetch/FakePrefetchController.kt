@@ -21,10 +21,15 @@ class FakePrefetchController(
     private val _state = MutableStateFlow<PrefetchState>(initialState)
     override val state: StateFlow<PrefetchState> = _state.asStateFlow()
 
-    override var boundServerId: String? = null
-        private set
-    override var boundBookId: String? = null
-        private set
+    private var bound: Pair<Server, String>? = null
+
+    override fun isBoundTo(
+        server: Server,
+        bookId: String,
+    ): Boolean {
+        val (started, startedBookId) = bound ?: return false
+        return started.id == server.id && started.accountKey == server.accountKey && startedBookId == bookId
+    }
 
     data class StartCall(
         val server: Server,
@@ -48,20 +53,27 @@ class FakePrefetchController(
         nextBooks: List<NextBook>,
         epubManifest: EpubManifest?,
     ) {
-        boundServerId = server.id
-        boundBookId = currentBook.id
+        bound = server to currentBook.id
         startCalls += StartCall(server, currentBook, currentPageNumber, nextBooks)
         // 本番の PrefetchControllerImpl と同様に start で Running へ遷移（テストで Idle へ戻して完了を駆動）。
         _state.value = PrefetchState.Running(remaining = startCalls.size, total = startCalls.size)
     }
 
+    val nextBookUpdates = mutableListOf<List<String>>()
+
     override fun setNextBooks(
-        serverId: String,
+        server: Server,
         bookId: String,
         nextBooks: List<NextBook>,
-    ) = Unit
+    ) {
+        nextBookUpdates += nextBooks.map { it.bookId }
+    }
 
-    override fun onPageChanged(currentPageNumber: Int) = Unit
+    val pageChanges = mutableListOf<Int>()
+
+    override fun onPageChanged(currentPageNumber: Int) {
+        pageChanges += currentPageNumber
+    }
 
     override fun demand(
         bookId: String,
@@ -72,5 +84,8 @@ class FakePrefetchController(
 
     override fun resume() = Unit
 
-    override fun stop() = Unit
+    override fun stop() {
+        bound = null
+        _state.value = PrefetchState.Idle
+    }
 }

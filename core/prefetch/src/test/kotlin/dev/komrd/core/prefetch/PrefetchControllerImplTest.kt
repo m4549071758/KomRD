@@ -437,7 +437,7 @@ class PrefetchControllerImplTest {
             testScheduler.runCurrent()
 
             ctrl.stopFor("other")
-            assertEquals("b1", ctrl.boundBookId)
+            assertTrue(ctrl.isBoundTo(server(), "b1"))
 
             ctrl.stopFor("s1")
             fetcher.releaseGate()
@@ -458,6 +458,7 @@ class PrefetchControllerImplTest {
         epubRepository: EpubRepository? = null,
         resourceFetcher: ResourceFetcher? = null,
         networkPolicy: NetworkPolicy = NoOpNetworkPolicy,
+        nextBooksLimit: Flow<Int> = flowOf(Int.MAX_VALUE),
     ): PrefetchControllerImpl {
         // backgroundScope自身のdispatcherを使う（advanceUntilIdleで確実に進めるため）
         val dispatcher = scope.coroutineContext[ContinuationInterceptor] as CoroutineDispatcher
@@ -473,6 +474,7 @@ class PrefetchControllerImplTest {
             epubRepository = epubRepository,
             resourceFetcher = resourceFetcher,
             networkPolicy = networkPolicy,
+            nextBooksLimitFlow = nextBooksLimit,
         )
     }
 
@@ -569,7 +571,7 @@ class PrefetchControllerImplTest {
             val epub = book("b1", emptyList(), BookMediaProfile.EPUB)
 
             ctrl.start(server(), epub, currentPageNumber = 0, nextBooks = emptyList(), epubManifest = SMALL_EPUB)
-            ctrl.setNextBooks("s1", "b1", listOf(NextBook("b2", 3, BookMediaProfile.EPUB)))
+            ctrl.setNextBooks(server(), "b1", listOf(NextBook("b2", 3, BookMediaProfile.EPUB)))
             advanceUntilIdle()
             assertTrue("禁止中は一切通信しない", books.manifestRequests.isEmpty() && resources.calls.isEmpty())
 
@@ -597,7 +599,7 @@ class PrefetchControllerImplTest {
                     )
                 ctrl.start(server(), book("b1", listOf(1), current), 0, emptyList(), SMALL_EPUB)
                 ctrl.setNextBooks(
-                    "s1",
+                    server(),
                     "b1",
                     listOf(
                         NextBook("epub", 9, BookMediaProfile.EPUB),
@@ -613,6 +615,42 @@ class PrefetchControllerImplTest {
                 assertTrue("$current", store.isCachedResource("s1", "pdf", "1", "jpeg"))
                 assertTrue("$current", store.isCachedResource("s1", "image", "1", PrefetchStore.VARIANT_FULL))
             }
+        }
+
+    @Test
+    fun session_isIdentifiedByServerAccountAndBook() =
+        runTest {
+            val ctrl = controller(this, FakePageFetcher(), FakePrefetchStore(), parallelism = 1)
+            val alice = server().copy(accountKey = "alice")
+            ctrl.start(alice, book("b1", listOf(1)), currentPageNumber = 1, nextBooks = emptyList())
+
+            assertTrue(ctrl.isBoundTo(alice.copy(name = "renamed"), "b1"))
+            assertFalse(ctrl.isBoundTo(alice, "b2"))
+            assertFalse(ctrl.isBoundTo(alice.copy(id = "s2"), "b1"))
+            assertFalse(ctrl.isBoundTo(alice.copy(accountKey = "bob"), "b1"))
+            ctrl.stop()
+        }
+
+    @Test
+    fun loweringNextBookCount_dropsQueuedBooksOfRunningSession() =
+        runTest {
+            val fetcher = FakePageFetcher()
+            val limit = MutableStateFlow(3)
+            val policy = FakeNetworkPolicy(NetworkDecision.Pause(NetworkPauseReason.Offline))
+            val ctrl =
+                controller(this, fetcher, FakePrefetchStore(), 1, networkPolicy = policy, nextBooksLimit = limit)
+            val next = listOf("b2", "b3", "b4").map { NextBook(it, 1) }
+            ctrl.start(server(), book("b1", listOf(1)), currentPageNumber = 1, nextBooks = next)
+            advanceUntilIdle()
+            assertEquals(PrefetchState.Running(4, 4), ctrl.state.value)
+
+            limit.value = 1
+            advanceUntilIdle()
+            policy.emit(NetworkDecision.Run)
+            advanceUntilIdle()
+            ctrl.stop()
+
+            assertEquals(listOf("b1", "b2"), fetcher.calls.map { it.first })
         }
 
     private companion object {

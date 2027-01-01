@@ -131,6 +131,29 @@ class NextBookResolverTest {
             assertTrue((result as KomgaResult.Failure).error is KomgaError.Unauthorized)
         }
 
+    @Test
+    fun epubWithoutPageCount_isKept_withoutExtraRequest() =
+        runTest {
+            for (pagesCount in listOf("null", "0", "12")) {
+                server.enqueueJson("""{"id":"e","name":"e","media":{"pagesCount":$pagesCount,"mediaProfile":"EPUB"}}""")
+                val result = resolver().resolve(server(), "book-1", readListId = null, count = 1)
+                assertEquals(pagesCount, listOf("e"), (result as KomgaResult.Success).value.map { it.bookId })
+            }
+            assertEquals("本の情報を取り直さない", 3, server.requestCount)
+        }
+
+    @Test
+    fun pdfWithoutPageCount_isLookedUpAgain_thenSkipped() =
+        runTest {
+            val pdf = """{"id":"p","name":"p","media":{"pagesCount":null,"mediaProfile":"PDF"}}"""
+            repeat(2) { server.enqueueJson(pdf) }
+
+            val result = resolver().resolve(server(), "book-1", readListId = null, count = 1)
+
+            assertEquals(emptyList<String>(), (result as KomgaResult.Success).value.map { it.bookId })
+            assertEquals(2, server.requestCount)
+        }
+
     private fun resolver(): NextBookResolver =
         NextBookResolverImpl(
             clientFactory = KomgaClientFactory(trustStore = InMemoryServerTrustStore()),

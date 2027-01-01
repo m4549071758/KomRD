@@ -181,7 +181,7 @@ class ReaderRepositoryTest {
                         book: dev.komrd.core.model.BookDetail,
                         page: dev.komrd.core.model.BookPage,
                         cachedOnly: Boolean,
-                    ) = page.also { asked += it.number }
+                    ) = PageDimensionResult.Blocked.also { asked += page.number }
                 }
             val pages =
                 (1..9).map {
@@ -248,7 +248,7 @@ class ReaderRepositoryTest {
             book: dev.komrd.core.model.BookDetail,
             page: dev.komrd.core.model.BookPage,
             cachedOnly: Boolean,
-        ): dev.komrd.core.model.BookPage = page.copy(width = 1000, height = 1500)
+        ): PageDimensionResult = PageDimensionResult.Found(page.copy(width = 1000, height = 1500))
     }
 
     private companion object {

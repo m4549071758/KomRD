@@ -3,6 +3,7 @@ package dev.komrd.core.data.prefetch
 import dev.komrd.core.common.result.KomgaResult
 import dev.komrd.core.model.NextBook
 import dev.komrd.core.model.Server
+import dev.komrd.core.model.isEpub
 import dev.komrd.core.model.toBookMediaProfile
 import dev.komrd.core.network.KomgaClient
 import dev.komrd.core.network.KomgaClientFactory
@@ -46,7 +47,7 @@ class NextBookResolverImpl(
         return KomgaResult.Success(nextBooks)
     }
 
-    /** dto.media.pagesCount優先、欠落時はgetBookでフォールバック。いずれも不明ならnull(次冊なし扱い)。 */
+    /** ページ数が要る形式で欠けていれば取り直す。それでも不明ならnull(次冊なし扱い)。 */
     private suspend fun toNextBook(
         client: KomgaClient,
         dto: BookDto,
@@ -59,7 +60,9 @@ class NextBookResolverImpl(
     }
 
     private fun BookDto.toNextBook(): NextBook? {
-        val pagesCount = media.pagesCount?.takeIf { it > 0 } ?: return null
-        return NextBook(id, pagesCount, media.mediaProfile.toBookMediaProfile())
+        val profile = media.mediaProfile.toBookMediaProfile()
+        val pagesCount = media.pagesCount ?: 0
+        // EPUBは目次から取得対象を決めるため、ページ数を使わない。
+        return if (profile.isEpub || pagesCount > 0) NextBook(id, pagesCount, profile) else null
     }
 }
