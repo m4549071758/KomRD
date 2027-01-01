@@ -388,7 +388,8 @@ private class FakePrefetchSettingsStore : PrefetchSettingsStore {
 internal class FakePrefetchController : PrefetchController {
     override val state: StateFlow<PrefetchState> = MutableStateFlow(PrefetchState.Idle)
     override val boundServerId: String? = null
-    override val boundBookId: String? = null
+    override var boundBookId: String? = null
+        private set
     val pageChangedCalls = mutableListOf<Int>()
 
     override suspend fun start(
@@ -396,7 +397,9 @@ internal class FakePrefetchController : PrefetchController {
         currentBook: dev.komrd.core.model.BookDetail,
         currentPageNumber: Int,
         nextBook: dev.komrd.core.model.NextBook?,
-    ) = Unit
+    ) {
+        boundBookId = currentBook.id
+    }
 
     override fun onPageChanged(currentPageNumber: Int) {
         pageChangedCalls.add(currentPageNumber)

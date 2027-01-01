@@ -3,6 +3,8 @@ package dev.komrd.core.cache
 import coil3.decode.DataSource
 import coil3.fetch.SourceFetchResult
 import dev.komrd.core.model.BookPageImage
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.test.runTest
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
@@ -35,10 +37,20 @@ class PrefetchFetcherFactoryTest {
     }
 
     private fun fetcher(store: PrefetchStore): PrefetchFetcher =
-        PrefetchFetcher(BookPageImage("s1", "b1", 1, server.url("/p1").toString()), OkHttpClient(), store)
+        PrefetchFetcher(
+            BookPageImage("s1", "b1", 1, server.url("/p1").toString()),
+            OkHttpClient(),
+            store,
+            ResourceFetchLocks(),
+        )
 
     private fun jpegFetcher(store: PrefetchStore): PrefetchFetcher =
-        PrefetchFetcher(BookPageImage("s1", "b1", 1, server.url("/p1").toString(), "jpeg"), OkHttpClient(), store)
+        PrefetchFetcher(
+            BookPageImage("s1", "b1", 1, server.url("/p1").toString(), "jpeg"),
+            OkHttpClient(),
+            store,
+            ResourceFetchLocks(),
+        )
 
     @Test
     fun hit_returnsDiskSourceWithoutNetwork() =
@@ -84,6 +96,18 @@ class PrefetchFetcherFactoryTest {
             val resultFile = result.source.fileOrNull()?.toFile()
             assertNotNull(resultFile)
             assertArrayEquals(storedBytes, resultFile!!.readBytes())
+        }
+
+    @Test
+    fun concurrentFetchesOfSamePage_downloadOnce() =
+        runTest {
+            server.enqueue(MockResponse.Builder().body("page-bytes").build())
+            val target = fetcher(FakePrefetchStore(temp.root))
+
+            val results = List(3) { async { target.fetch() } }.awaitAll()
+
+            assertEquals(3, results.size)
+            assertEquals(1, server.requestCount)
         }
 
     @Test

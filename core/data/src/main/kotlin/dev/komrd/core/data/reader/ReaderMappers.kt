@@ -23,6 +23,7 @@ internal fun BookDto.toBookDetail(
         readingDirection = seriesReadingDirection,
         mediaProfile = media.mediaProfile.toBookMediaProfile(),
         mediaType = media.mediaType,
+        lastReadPage = readProgress?.takeUnless { it.completed }?.page,
     )
 
 internal fun BookPageDto.toDomain(

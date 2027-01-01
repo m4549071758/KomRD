@@ -7,6 +7,7 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import dev.komrd.core.cache.PrefetchStore
+import dev.komrd.core.cache.ResourceFetchLocks
 import dev.komrd.core.data.epub.EpubRepository
 import dev.komrd.core.datastore.PrefetchSettingsStore
 import dev.komrd.core.network.KomgaClientFactory
@@ -100,6 +101,7 @@ object PrefetchModule {
         @ApplicationScope dispatcher: CoroutineDispatcher,
         epubRepository: EpubRepository,
         resourceFetcher: ResourceFetcher,
+        fetchLocks: ResourceFetchLocks,
     ): PrefetchController =
         PrefetchControllerImpl(
             scope = scope,
@@ -113,5 +115,6 @@ object PrefetchModule {
             dispatcher = dispatcher,
             epubRepository = epubRepository,
             resourceFetcher = resourceFetcher,
+            fetchLocks = fetchLocks,
         )
 }

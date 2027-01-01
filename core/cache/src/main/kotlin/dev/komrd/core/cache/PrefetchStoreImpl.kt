@@ -3,6 +3,7 @@ package dev.komrd.core.cache
 import dev.komrd.core.database.dao.PrefetchIndexDao
 import dev.komrd.core.database.entity.PrefetchIndexEntity
 import java.io.File
+import java.io.IOException
 import javax.inject.Inject
 
 @Suppress("TooManyFunctions") // CRUD+list系+内部ヘルパ。Storeの責務集約。分割は可読性を搕くため見送り。
@@ -24,7 +25,7 @@ class PrefetchStoreImpl
         ): PrefetchEntry {
             val file = fileFor(serverId, bookId, resourcePath, variant)
             file.parentFile?.mkdirs()
-            file.writeBytes(bytes)
+            replaceAtomically(file, bytes)
             val now = clock()
             val entity =
                 PrefetchIndexEntity(
@@ -51,9 +52,14 @@ class PrefetchStoreImpl
             variant: String,
         ): PrefetchEntry? {
             val entity = dao.find(serverId, bookId, resourcePath, variant) ?: return null
-            val accessedAt = clock()
-            dao.touchLastAccessedAt(serverId, bookId, resourcePath, variant, accessedAt)
-            return toEntry(entity).copy(lastAccessedAt = accessedAt)
+            return if (File(entity.filePath).exists()) {
+                val accessedAt = clock()
+                dao.touchLastAccessedAt(serverId, bookId, resourcePath, variant, accessedAt)
+                toEntry(entity).copy(lastAccessedAt = accessedAt)
+            } else {
+                dao.deleteByKey(serverId, bookId, resourcePath, variant)
+                null
+            }
         }
 
         override suspend fun listByBook(
@@ -98,6 +104,20 @@ class PrefetchStoreImpl
             }
             dao.deleteByServer(serverId)
             return entries.size
+        }
+
+        /** 表示側が旧ファイルを読込中でも壊れないよう、別名で書き切ってから差し替える。 */
+        private fun replaceAtomically(
+            file: File,
+            bytes: ByteArray,
+        ) {
+            val temp = File.createTempFile("write", ".tmp", file.parentFile)
+            try {
+                temp.writeBytes(bytes)
+                if (!temp.renameTo(file)) throw IOException("Failed to replace ${file.absolutePath}")
+            } finally {
+                temp.delete()
+            }
         }
 
         private fun fileFor(

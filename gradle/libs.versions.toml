@@ -49,6 +49,8 @@ androidx-compose-material-icons-core = { module = "androidx.compose.material:mat
 androidx-compose-material-ripple = { module = "androidx.compose.material:material-ripple", version = "1.7.6" }
 nomanr-composables = { module = "com.nomanr:composables", version = "1.0.0" }
 androidx-compose-foundation = { module = "androidx.compose.foundation:foundation" }
+androidx-compose-ui-test-junit4 = { module = "androidx.compose.ui:ui-test-junit4" }
+androidx-compose-ui-test-manifest = { module = "androidx.compose.ui:ui-test-manifest" }
 androidx-room-runtime = { module = "androidx.room:room-runtime", version.ref = "room" }
 androidx-room-ktx = { module = "androidx.room:room-ktx", version.ref = "room" }
 androidx-room-compiler = { module = "androidx.room:room-compiler", version.ref = "room" }

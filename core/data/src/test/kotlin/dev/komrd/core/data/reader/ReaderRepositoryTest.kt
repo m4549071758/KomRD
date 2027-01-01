@@ -42,6 +42,23 @@ class ReaderRepositoryTest {
         }
 
     @Test
+    fun loadBook_readProgress_resumesOnlyWhenNotCompleted() =
+        runTest {
+            withServer { server ->
+                server.enqueueJson("""{"id": "b", "name": "B", "readProgress": {"page": 2, "completed": false}}""")
+                server.enqueueJson("""[{"number": 1}, {"number": 2}]""")
+                server.enqueueJson("""{"id": "b", "name": "B", "readProgress": {"page": 2, "completed": true}}""")
+                server.enqueueJson("""[{"number": 1}, {"number": 2}]""")
+
+                val reading = repository().loadBook(server.asServer(), "b") as KomgaResult.Success
+                val completed = repository().loadBook(server.asServer(), "b") as KomgaResult.Success
+
+                assertEquals(2, reading.value.lastReadPage)
+                assertNull(completed.value.lastReadPage)
+            }
+        }
+
+    @Test
     fun loadBook_noSeriesId_fallsBackToNullDirection() =
         runTest {
             withServer { server ->

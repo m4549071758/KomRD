@@ -23,8 +23,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import kotlin.coroutines.ContinuationInterceptor
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 @OptIn(ExperimentalCoroutinesApi::class)
 class PrefetchControllerImplTest {
     @Test
@@ -106,6 +111,89 @@ class PrefetchControllerImplTest {
             val fetched = fetcher.calls.map { it.second }.toSet()
             assertTrue("新Window 8,9,10は取得される", listOf(8, 9, 10).all { it in fetched })
             assertFalse("drainされた旧Window 4..7は取得されない", listOf(4, 5, 6, 7).any { it in fetched })
+        }
+
+    @Test
+    fun recenter_doesNotRefetchInFlightPages_andStaysRunningUntilAllDone() =
+        runTest {
+            val fetcher = FakePageFetcher().apply { gate = CompletableDeferred() }
+            val store = FakePrefetchStore()
+            val ctrl = controller(this, fetcher, store, parallelism = 2)
+
+            ctrl.start(server(), book("b1", (1..6).toList()), currentPageNumber = 1, nextBook = null)
+            advanceUntilIdle() // page1,2が取得中
+            ctrl.onPageChanged(2)
+            advanceUntilIdle()
+            assertEquals(PrefetchState.Running(remaining = 5, total = 5), ctrl.state.value)
+
+            fetcher.releaseGate()
+            advanceUntilIdle()
+            ctrl.stop()
+
+            assertEquals("各ページの取得は1回だけ", (1..6).toList(), fetcher.calls.map { it.second }.sorted())
+        }
+
+    @Test
+    fun recenter_staysRunning_whileNewWindowIsFetching() =
+        runTest {
+            val fetcher = FakePageFetcher().apply { delayMillis = 100 }
+            val store = FakePrefetchStore()
+            val ctrl = controller(this, fetcher, store, parallelism = 2)
+
+            ctrl.start(server(), book("b1", (1..10).toList()), currentPageNumber = 1, nextBook = null)
+            testScheduler.advanceTimeBy(50) // page1,2が取得中
+            ctrl.onPageChanged(8) // 新Window=8,9,10
+            testScheduler.advanceTimeBy(100) // 旧page1,2が完了し8,9が取得中
+            assertEquals(PrefetchState.Running(remaining = 3, total = 3), ctrl.state.value)
+
+            advanceUntilIdle()
+            assertEquals(PrefetchState.Idle, ctrl.state.value)
+            ctrl.stop()
+        }
+
+    @Test
+    fun storeFailure_doesNotKillWorker() =
+        runTest {
+            val fetcher = FakePageFetcher()
+            val store =
+                FakePrefetchStore().apply {
+                    putFailure = { page -> if (page == "1") java.io.IOException("disk full") else null }
+                }
+            val ctrl = controller(this, fetcher, store, parallelism = 1)
+
+            ctrl.start(server(), book("b1", listOf(1, 2)), currentPageNumber = 1, nextBook = null)
+            advanceUntilIdle()
+
+            assertTrue("保存失敗後も次ページの先読みを続ける", store.isCached("s1", "b1", 2))
+            assertEquals(PrefetchState.Idle, ctrl.state.value)
+            ctrl.stop()
+        }
+
+    @Test
+    fun pausedDuringBackoff_waitsForResumeInsteadOfGivingUp() =
+        runTest {
+            val fetcher = FakePageFetcher()
+            fetcher.failThenSuccess("b1", 1, KomgaError.Network("offline"), times = 1)
+            val store = FakePrefetchStore()
+            val ctrl =
+                controller(
+                    this,
+                    fetcher,
+                    store,
+                    parallelism = 1,
+                    backoff = BackoffConfig(baseMillis = 100, maxAttempts = 1),
+                )
+
+            ctrl.start(server(), book("b1", listOf(1)), currentPageNumber = 1, nextBook = null)
+            testScheduler.advanceTimeBy(50) // 1回目が失敗しバックオフ中
+            ctrl.pause()
+            advanceUntilIdle()
+            assertEquals("圏外の間は再試行しない", 1, fetcher.calls.size)
+
+            ctrl.resume()
+            advanceUntilIdle()
+            assertTrue("復帰後に取得する", store.isCached("s1", "b1", 1))
+            ctrl.stop()
         }
 
     @Test

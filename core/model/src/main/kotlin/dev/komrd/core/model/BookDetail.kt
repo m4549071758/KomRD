@@ -9,6 +9,8 @@ data class BookDetail(
     val readingDirection: ReadingDirection? = null,
     val mediaProfile: BookMediaProfile = BookMediaProfile.IMAGE,
     val mediaType: String? = null,
+    /** 読みかけのページ番号([BookPage.number])。未読・読了済みはnull。 */
+    val lastReadPage: Int? = null,
 ) {
     val pagesCount: Int get() = pages.size
 

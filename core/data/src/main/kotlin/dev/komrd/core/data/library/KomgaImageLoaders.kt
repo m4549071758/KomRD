@@ -7,6 +7,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.komrd.core.cache.PrefetchFetcherFactory
 import dev.komrd.core.cache.PrefetchKeyer
 import dev.komrd.core.cache.PrefetchStore
+import dev.komrd.core.cache.ResourceFetchLocks
 import dev.komrd.core.cache.ThumbnailFetcherFactory
 import dev.komrd.core.cache.ThumbnailKeyer
 import dev.komrd.core.cache.ThumbnailStore
@@ -29,6 +30,7 @@ class KomgaImageLoaders
         private val clientFactory: KomgaClientFactory,
         private val prefetchStore: PrefetchStore,
         private val thumbnailStore: ThumbnailStore,
+        private val fetchLocks: ResourceFetchLocks,
     ) : ImageLoaderProvider {
         private val loaders = ConcurrentHashMap<String, ImageLoader>()
 
@@ -39,7 +41,7 @@ class KomgaImageLoaders
                     .Builder(context)
                     .components {
                         add(PrefetchKeyer())
-                        add(PrefetchFetcherFactory(callFactory, prefetchStore))
+                        add(PrefetchFetcherFactory(callFactory, prefetchStore, fetchLocks))
                         add(ThumbnailKeyer())
                         add(ThumbnailFetcherFactory(thumbnailStore, callFactory))
                         add(OkHttpNetworkFetcherFactory(callFactory = { callFactory }))

@@ -14,6 +14,10 @@ interface PrefetchController {
     /** 現在[start]で束縛中のbookId。未start時はnull。 */
     val boundBookId: String?
 
+    /**
+     * [currentPageNumber]は画像系では[dev.komrd.core.model.BookPage.number](1始まり)、
+     * EPUBでは章インデックス(0始まり)。[onPageChanged]も同じ。
+     */
     suspend fun start(
         server: Server,
         currentBook: BookDetail,

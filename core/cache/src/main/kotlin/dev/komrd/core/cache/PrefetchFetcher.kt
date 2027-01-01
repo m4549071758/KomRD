@@ -21,34 +21,42 @@ import java.io.IOException
 class PrefetchFetcherFactory(
     private val callFactory: Call.Factory,
     private val store: PrefetchStore,
+    private val fetchLocks: ResourceFetchLocks,
 ) : Fetcher.Factory<BookPageImage> {
     override fun create(
         data: BookPageImage,
         options: Options,
         imageLoader: ImageLoader,
-    ): Fetcher = PrefetchFetcher(data, callFactory, store)
+    ): Fetcher = PrefetchFetcher(data, callFactory, store, fetchLocks)
 }
 
 internal class PrefetchFetcher(
     private val data: BookPageImage,
     private val callFactory: Call.Factory,
     private val store: PrefetchStore,
+    private val fetchLocks: ResourceFetchLocks,
 ) : Fetcher {
-    override suspend fun fetch(): FetchResult? {
-        val variant = data.variant
-        val resourcePath = data.pageNumber.toString()
-        val cached =
-            withContext(Dispatchers.IO) {
-                store.get(data.serverId, data.bookId, resourcePath, variant)
+    private val resourcePath = data.pageNumber.toString()
+
+    override suspend fun fetch(): FetchResult =
+        loadCached()
+            ?: fetchLocks.withLock(data.serverId, data.bookId, resourcePath, data.variant) {
+                // ロック待ちの間に先読み側が保存し終えている場合がある。
+                loadCached() ?: download()
             }
-        if (cached != null) {
-            val mime = withContext(Dispatchers.IO) { sniffFileMime(cached.file) }
-            return SourceFetchResult(
-                source = ImageSource(cached.file.toOkioPath(), FileSystem.SYSTEM),
-                mimeType = mime,
-                dataSource = DataSource.DISK,
-            )
+
+    private suspend fun loadCached(): FetchResult? =
+        withContext(Dispatchers.IO) {
+            store.get(data.serverId, data.bookId, resourcePath, data.variant)?.let { cached ->
+                SourceFetchResult(
+                    source = ImageSource(cached.file.toOkioPath(), FileSystem.SYSTEM),
+                    mimeType = sniffFileMime(cached.file),
+                    dataSource = DataSource.DISK,
+                )
+            }
         }
+
+    private suspend fun download(): FetchResult {
         val bytes = fetchFromNetwork()
         val entry =
             withContext(Dispatchers.IO) {
@@ -57,7 +65,7 @@ internal class PrefetchFetcher(
                     bookId = data.bookId,
                     resourcePath = resourcePath,
                     resourceKind = PrefetchStore.RESOURCE_KIND_PAGE,
-                    variant = variant,
+                    variant = data.variant,
                     bytes = bytes,
                     etag = null,
                 )

@@ -4,18 +4,17 @@ package dev.komrd.feature.reader
 
 import android.content.res.Configuration
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.VerticalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -26,12 +25,15 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
@@ -53,6 +55,10 @@ import dev.komrd.core.model.Spread
 import dev.komrd.core.model.SpreadMode
 import dev.komrd.core.model.planSpreads
 import dev.komrd.core.prefetch.PrefetchState
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import me.saket.telephoto.zoomable.rememberZoomableState
 import me.saket.telephoto.zoomable.zoomable
@@ -67,7 +73,7 @@ fun ReaderScreen(
     bookmarkedPages: Set<Int>,
     onBack: () -> Unit,
     onRetry: () -> Unit,
-    onCurrentPageChanged: (Int) -> Unit,
+    onVisiblePagesChanged: (firstIndex: Int, lastIndex: Int) -> Unit,
     onSetSpreadMode: (SpreadMode) -> Unit,
     onSetReadingDirection: (ReadingDirection) -> Unit,
     onToggleBookmark: () -> Unit,
@@ -75,6 +81,10 @@ fun ReaderScreen(
 ) {
     var menuVisible by remember { mutableStateOf(false) }
     val ready = state as? ReaderUiState.Ready
+    // 位置の正は常にページャ側。スライダー等からは移動要求だけを送る。
+    // state.currentPageへページャを追従させると、スワイプ中に遅れて届いた古い値で引き戻される。
+    val jumpRequests =
+        remember { MutableSharedFlow<Int>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST) }
     Box(modifier = modifier.fillMaxSize()) {
         when (state) {
             ReaderUiState.Loading ->
@@ -96,7 +106,8 @@ fun ReaderScreen(
                         currentPage = state.currentPage,
                         imageLoader = loaderNonNull,
                         menuVisible = menuVisible,
-                        onCurrentPageChanged = onCurrentPageChanged,
+                        jumpRequests = jumpRequests,
+                        onVisiblePagesChanged = onVisiblePagesChanged,
                         onMenuToggle = { menuVisible = !menuVisible },
                     )
                 }
@@ -117,7 +128,7 @@ fun ReaderScreen(
                 imageLoader = imageLoader,
                 bookmarkedPages = bookmarkedPages,
                 onBack = onBack,
-                onCurrentPageChanged = onCurrentPageChanged,
+                onCurrentPageChanged = { jumpRequests.tryEmit(it) },
                 onSetSpreadMode = onSetSpreadMode,
                 onSetReadingDirection = onSetReadingDirection,
                 onToggleBookmark = onToggleBookmark,
@@ -135,7 +146,8 @@ private fun ReaderPager(
     currentPage: Int,
     imageLoader: ImageLoader,
     menuVisible: Boolean,
-    onCurrentPageChanged: (Int) -> Unit,
+    jumpRequests: Flow<Int>,
+    onVisiblePagesChanged: (firstIndex: Int, lastIndex: Int) -> Unit,
     onMenuToggle: () -> Unit,
 ) {
     when (readingDirection) {
@@ -147,7 +159,8 @@ private fun ReaderPager(
                 currentPage = currentPage,
                 imageLoader = imageLoader,
                 menuVisible = menuVisible,
-                onCurrentPageChanged = onCurrentPageChanged,
+                jumpRequests = jumpRequests,
+                onVisiblePagesChanged = onVisiblePagesChanged,
                 onMenuToggle = onMenuToggle,
             )
 
@@ -156,7 +169,8 @@ private fun ReaderPager(
                 book = book,
                 currentPage = currentPage,
                 imageLoader = imageLoader,
-                onCurrentPageChanged = onCurrentPageChanged,
+                jumpRequests = jumpRequests,
+                onVisiblePagesChanged = onVisiblePagesChanged,
                 onMenuToggle = onMenuToggle,
             )
 
@@ -165,7 +179,8 @@ private fun ReaderPager(
                 book = book,
                 currentPage = currentPage,
                 imageLoader = imageLoader,
-                onCurrentPageChanged = onCurrentPageChanged,
+                jumpRequests = jumpRequests,
+                onVisiblePagesChanged = onVisiblePagesChanged,
                 onMenuToggle = onMenuToggle,
             )
     }
@@ -180,7 +195,8 @@ private fun HorizontalSpreadPager(
     currentPage: Int,
     imageLoader: ImageLoader,
     menuVisible: Boolean,
-    onCurrentPageChanged: (Int) -> Unit,
+    jumpRequests: Flow<Int>,
+    onVisiblePagesChanged: (firstIndex: Int, lastIndex: Int) -> Unit,
     onMenuToggle: () -> Unit,
 ) {
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -191,22 +207,31 @@ private fun HorizontalSpreadPager(
         remember(book.pages, readingDirection, spreadActive) {
             planSpreads(book.pages, readingDirection, spreadActive)
         }
-    val pageCount = spreads.size.coerceAtLeast(1)
-    val pagerState = rememberPagerState(pageCount = { pageCount })
+    val spreadIndexOf = { page: Int -> spreads.indexOfFirst { page in it.pageIndices }.coerceAtLeast(0) }
+    // 回転や見開き切替で分割が変わると同じindexが別ページを指すため、現在ページから作り直す。
+    val pagerState = remember(spreads) { PagerState(currentPage = spreadIndexOf(currentPage)) { spreads.size } }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(pagerState, spreads) {
-        snapshotFlow { pagerState.currentPage }.collect { spreadIndex ->
-            val idx = spreadIndex.coerceIn(0, spreads.lastIndex)
-            onCurrentPageChanged(spreads[idx].firstIndex)
-        }
+    ReportVisiblePages(pagerState, onVisiblePagesChanged) {
+        val visible = spreads[pagerState.currentPage.coerceIn(spreads.indices)].pageIndices
+        visible.first() to visible.last()
     }
-    // 回転/スライダージャンプでcurrentPageが変わったら当該スプレッドへ再seek(位置保持)。
-    // スワイプ由来の更新は同一スプレッド=seek不要(no-op)で安全。
-    LaunchedEffect(spreads, currentPage) {
-        val target = spreads.indexOfFirst { currentPage in it.pageIndices }.coerceAtLeast(0)
-        if (pagerState.currentPage != target) pagerState.scrollToPage(target)
+    LaunchedEffect(pagerState) {
+        jumpRequests.collect { pagerState.scrollToPage(spreadIndexOf(it)) }
     }
-    Box(modifier = Modifier.fillMaxSize()) {
+    ReaderTapArea(
+        onMenuToggle = onMenuToggle,
+        // メニュー表示中は左右タップでページ移動しない(中央で閉じる)。
+        onMove =
+            if (menuVisible) {
+                null
+            } else {
+                { delta ->
+                    val target = (pagerState.currentPage + delta).coerceIn(spreads.indices)
+                    scope.launch { pagerState.scrollToPage(target) }
+                }
+            },
+        isRtl = readingDirection.isRtl,
+    ) { onPageTap ->
         HorizontalPager(
             state = pagerState,
             reverseLayout = readingDirection.isRtl,
@@ -221,23 +246,23 @@ private fun HorizontalSpreadPager(
                 bookId = book.id,
                 mediaProfile = book.mediaProfile,
                 imageLoader = imageLoader,
+                onPageTap = onPageTap,
                 modifier = Modifier.fillMaxSize(),
             )
         }
-        ReaderTapOverlay(
-            onMenuToggle = onMenuToggle,
-            // メニュー表示中は左右タップでページ移動しない(中央で閉じる)。
-            onMove =
-                if (menuVisible) {
-                    null
-                } else {
-                    { delta ->
-                        val target = (pagerState.currentPage + delta).coerceIn(0, spreads.lastIndex)
-                        scope.launch { pagerState.scrollToPage(target) }
-                    }
-                },
-            isRtl = readingDirection.isRtl,
-        )
+    }
+}
+
+/** ページャの表示範囲を通知する。初期位置は呼出側が渡した値なので通知しない。 */
+@Composable
+private fun ReportVisiblePages(
+    scrollState: Any,
+    onVisiblePagesChanged: (firstIndex: Int, lastIndex: Int) -> Unit,
+    visiblePages: () -> Pair<Int, Int>,
+) {
+    val currentOnChanged by rememberUpdatedState(onVisiblePagesChanged)
+    LaunchedEffect(scrollState) {
+        snapshotFlow(visiblePages).drop(1).collect { (first, last) -> currentOnChanged(first, last) }
     }
 }
 
@@ -255,6 +280,7 @@ private fun SpreadView(
     bookId: String,
     mediaProfile: BookMediaProfile,
     imageLoader: ImageLoader,
+    onPageTap: PageTapHandler,
     modifier: Modifier = Modifier,
 ) {
     if (spread.isSingle) {
@@ -269,7 +295,7 @@ private fun SpreadView(
                     variant = pageImageVariant(mediaProfile),
                 ),
             imageLoader = imageLoader,
-            contentScale = ContentScale.Fit,
+            onTap = onPageTap,
             modifier = modifier.fillMaxSize(),
         )
         return
@@ -289,7 +315,7 @@ private fun SpreadView(
                             variant = pageImageVariant(mediaProfile),
                         ),
                     imageLoader = imageLoader,
-                    contentScale = ContentScale.Fit,
+                    onTap = onPageTap,
                     modifier = Modifier.weight(1f).fillMaxSize(),
                 )
             }
@@ -302,18 +328,16 @@ private fun VerticalReaderPager(
     book: BookDetail,
     currentPage: Int,
     imageLoader: ImageLoader,
-    onCurrentPageChanged: (Int) -> Unit,
+    jumpRequests: Flow<Int>,
+    onVisiblePagesChanged: (firstIndex: Int, lastIndex: Int) -> Unit,
     onMenuToggle: () -> Unit,
 ) {
-    val pageCount = book.pagesCount.coerceAtLeast(1)
-    val pagerState = rememberPagerState(pageCount = { pageCount })
+    val pagerState = remember(book) { PagerState(currentPage = currentPage) { book.pagesCount } }
+    ReportVisiblePages(pagerState, onVisiblePagesChanged) { pagerState.currentPage to pagerState.currentPage }
     LaunchedEffect(pagerState) {
-        snapshotFlow { pagerState.currentPage }.collect { onCurrentPageChanged(it) }
+        jumpRequests.collect { pagerState.scrollToPage(it) }
     }
-    LaunchedEffect(currentPage) {
-        if (pagerState.currentPage != currentPage) pagerState.scrollToPage(currentPage)
-    }
-    Box(modifier = Modifier.fillMaxSize()) {
+    ReaderTapArea(onMenuToggle = onMenuToggle, onMove = null, isRtl = false) { onPageTap ->
         VerticalPager(
             state = pagerState,
             beyondViewportPageCount = 1,
@@ -330,15 +354,10 @@ private fun VerticalReaderPager(
                         variant = pageImageVariant(book.mediaProfile),
                     ),
                 imageLoader = imageLoader,
-                contentScale = ContentScale.Fit,
+                onTap = onPageTap,
                 modifier = Modifier.fillMaxSize(),
             )
         }
-        ReaderTapOverlay(
-            onMenuToggle = onMenuToggle,
-            onMove = null,
-            isRtl = false,
-        )
     }
 }
 
@@ -347,17 +366,20 @@ private fun WebtoonReaderPager(
     book: BookDetail,
     currentPage: Int,
     imageLoader: ImageLoader,
-    onCurrentPageChanged: (Int) -> Unit,
+    jumpRequests: Flow<Int>,
+    onVisiblePagesChanged: (firstIndex: Int, lastIndex: Int) -> Unit,
     onMenuToggle: () -> Unit,
 ) {
-    val listState = rememberLazyListState()
+    val listState = remember(book) { LazyListState(firstVisibleItemIndex = currentPage) }
+    ReportVisiblePages(listState, onVisiblePagesChanged) {
+        val first = listState.firstVisibleItemIndex
+        // 最終ページが画面より短いと先頭には来ないため、下端まで見えたら最終ページ到達とみなす。
+        first to if (listState.isLastItemFullyVisible()) book.pages.lastIndex else first
+    }
     LaunchedEffect(listState) {
-        snapshotFlow { listState.firstVisibleItemIndex }.collect { onCurrentPageChanged(it) }
+        jumpRequests.collect { listState.scrollToItem(it) }
     }
-    LaunchedEffect(currentPage) {
-        if (listState.firstVisibleItemIndex != currentPage) listState.scrollToItem(currentPage)
-    }
-    Box(modifier = Modifier.fillMaxSize()) {
+    ReaderTapArea(onMenuToggle = onMenuToggle, onMove = null, isRtl = false) { onPageTap ->
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
@@ -374,18 +396,29 @@ private fun WebtoonReaderPager(
                             variant = pageImageVariant(book.mediaProfile),
                         ),
                     imageLoader = imageLoader,
-                    contentScale = ContentScale.FillWidth,
-                    modifier = Modifier.fillMaxWidth(),
+                    onTap = onPageTap,
+                    // 読込前に高さが0だと全ページが画面内と判定され、一括で読み込まれる。
+                    modifier = Modifier.fillMaxWidth().aspectRatio(page.aspectRatio),
                 )
             }
         }
-        ReaderTapOverlay(
-            onMenuToggle = onMenuToggle,
-            onMove = null,
-            isRtl = false,
-        )
     }
 }
+
+private fun LazyListState.isLastItemFullyVisible(): Boolean {
+    val last = layoutInfo.visibleItemsInfo.lastOrNull() ?: return false
+    return last.index == layoutInfo.totalItemsCount - 1 &&
+        last.offset + last.size <= layoutInfo.viewportEndOffset
+}
+
+private val BookPage.aspectRatio: Float
+    get() {
+        val w = width ?: 0
+        val h = height ?: 0
+        return if (w > 0 && h > 0) w.toFloat() / h else DEFAULT_PAGE_ASPECT
+    }
+
+private const val DEFAULT_PAGE_ASPECT = 0.7f
 
 private fun pageImageUrl(
     page: BookPage,
@@ -398,32 +431,33 @@ private fun pageImageVariant(mediaProfile: BookMediaProfile): String =
         else -> "full"
     }
 
+/** ページ内のタップ位置。見開きではページごとに座標系が異なるため、レイアウト座標を添えて渡す。 */
+private typealias PageTapHandler = (page: LayoutCoordinates, offset: Offset) -> Unit
+
+/**
+ * 画面を横3分割したタップ操作。左右でページ移動、中央でメニュー。
+ * 検出は各[ReaderPage]が行う。全面に透明レイヤーを重ねると下のスワイプとズームが効かなくなる。
+ */
 @Composable
-private fun ReaderTapOverlay(
+private fun ReaderTapArea(
     onMenuToggle: () -> Unit,
     onMove: ((Int) -> Unit)?,
     isRtl: Boolean,
-    modifier: Modifier = Modifier,
+    content: @Composable (onPageTap: PageTapHandler) -> Unit,
 ) {
-    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val widthPx = constraints.maxWidth.toFloat()
-        Box(
-            modifier =
-                Modifier
-                    .fillMaxSize()
-                    .pointerInput(onMove, isRtl) {
-                        detectTapGestures(
-                            onTap = { offset ->
-                                val x = offset.x
-                                when {
-                                    x < widthPx / 3f -> onMove?.let { it(if (isRtl) 1 else -1) }
-                                    x > 2f * widthPx / 3f -> onMove?.let { it(if (isRtl) -1 else 1) }
-                                    else -> onMenuToggle()
-                                }
-                            },
-                        )
-                    },
-        )
+    var area by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    Box(modifier = Modifier.fillMaxSize().onPlaced { area = it }) {
+        content { page, offset ->
+            area?.let { container ->
+                val x = container.localPositionOf(page, offset).x
+                val third = container.size.width / 3f
+                when {
+                    x < third -> onMove?.invoke(if (isRtl) 1 else -1)
+                    x > 2 * third -> onMove?.invoke(if (isRtl) -1 else 1)
+                    else -> onMenuToggle()
+                }
+            }
+        }
     }
 }
 
@@ -431,9 +465,12 @@ private fun ReaderTapOverlay(
 private fun ReaderPage(
     image: BookPageImage,
     imageLoader: ImageLoader,
-    contentScale: ContentScale,
+    onTap: PageTapHandler,
     modifier: Modifier = Modifier,
 ) {
+    // zoomableは初回のonClickを保持し続けるため、最新のハンドラはStateから読む。
+    val currentOnTap by rememberUpdatedState(onTap)
+    var coordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var retryKey by remember { mutableIntStateOf(0) }
     var painterState by remember {
         mutableStateOf<coil3.compose.AsyncImagePainter.State>(coil3.compose.AsyncImagePainter.State.Empty)
@@ -446,13 +483,16 @@ private fun ReaderPage(
                 contentDescription = null,
                 imageLoader = imageLoader,
                 onState = { painterState = it },
-                contentScale = contentScale,
+                contentScale = ContentScale.Fit,
                 modifier =
                     Modifier
                         .fillMaxSize()
+                        .onPlaced { coordinates = it }
                         .zoomable(
                             state = zoomableState,
-                            onDoubleClick = { _, _ -> },
+                            onClick = { offset -> coordinates?.let { currentOnTap(it, offset) } },
+                            // ダブルタップを受けると、判定待ちの分だけページ送りのタップが遅れる。
+                            onDoubleClick = null,
                         ),
             )
         }

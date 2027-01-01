@@ -11,6 +11,14 @@ data class BookDto(
     val name: String,
     val metadata: BookMetadataDto = BookMetadataDto(),
     val media: BookMediaDto = BookMediaDto(),
+    val readProgress: BookReadProgressDto? = null,
+)
+
+/** [page]は1始まり。未読のBookではreadProgress自体がnull。 */
+@Serializable
+data class BookReadProgressDto(
+    val page: Int,
+    val completed: Boolean,
 )
 
 @Serializable

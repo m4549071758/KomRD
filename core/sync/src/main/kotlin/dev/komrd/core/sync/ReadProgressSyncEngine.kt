@@ -1,5 +1,6 @@
 package dev.komrd.core.sync
 
+import dev.komrd.core.common.error.KomgaError
 import dev.komrd.core.common.result.KomgaResult
 import dev.komrd.core.database.dao.ReadProgressQueueDao
 import dev.komrd.core.database.entity.ReadProgressQueueEntity
@@ -50,7 +51,9 @@ class ReadProgressSyncEngineImpl
 
         override suspend fun flushPending(server: Server) {
             for (entry in queueDao.findByServer(server.id)) {
-                pushAndClear(server, entry.bookId)
+                val result = pushAndClear(server, entry.bookId)
+                // サーバへ届かない状態で残り全件のタイムアウトを待たない。
+                if (result is KomgaResult.Failure && result.error is KomgaError.Network) return
             }
         }
 

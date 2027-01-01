@@ -23,7 +23,9 @@ import dev.komrd.core.prefetch.PrefetchContext
 import dev.komrd.core.prefetch.PrefetchContextStore
 import dev.komrd.core.prefetch.PrefetchController
 import dev.komrd.core.prefetch.PrefetchState
+import dev.komrd.core.prefetch.di.ApplicationScope
 import dev.komrd.core.sync.ReadProgressSyncEngine
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -74,7 +76,14 @@ class ReaderViewModel
         private val prefetchContextStore: PrefetchContextStore,
         private val nextBookResolver: NextBookResolver,
         private val bookmarkRepository: BookmarkRepository,
+        @ApplicationScope private val applicationScope: CoroutineScope,
     ) : ViewModel() {
+        /** 表示中の範囲。見開きでは2ページにまたがる。 */
+        private data class VisiblePages(
+            val first: Int,
+            val last: Int,
+        )
+
         private val uiStateFlow = MutableStateFlow<ReaderUiState>(ReaderUiState.Loading)
         val uiState: StateFlow<ReaderUiState> = uiStateFlow.asStateFlow()
 
@@ -112,10 +121,15 @@ class ReaderViewModel
 
         private var prefetchStateJob: Job? = null
 
-        // 進捗同期のsettleキュー。ユーザ操作でsetCurrentPageされたindexのみ入り、debounce後に同期。
-        private val settleFlow = MutableStateFlow<Int?>(null)
+        // 進捗同期のsettleキュー。ユーザ操作でsetCurrentPageされた位置のみ入り、debounce後に同期。
+        private val settleFlow = MutableStateFlow<VisiblePages?>(null)
 
-        // M4: 実行文脈保存キュー。currentPage(0-based)をdebounceしてPrefetchContextStoreへ保存。
+        private var visiblePages = VisiblePages(0, 0)
+
+        // 送信が済んでいない位置。送信前に画面を閉じた場合はonClearedで送る。
+        private var unsyncedPages: VisiblePages? = null
+
+        // M4: 実行文脈保存キュー。ページ番号(BookPage.number)をdebounceしてPrefetchContextStoreへ保存。
         private val contextSaveFlow = MutableStateFlow<Int?>(null)
         private var savedContext: PrefetchContext? = null
 
@@ -132,13 +146,13 @@ class ReaderViewModel
                 }
             }
             // スクロール/スクラブ中の中間ページはdebounceで吸収し、着地ページのみ送る。
-            // ロード時の初期ページ0はsettleFlowへ入れない(サーバ保存進捗を上書きしない)。
+            // ロード時の初期ページはsettleFlowへ入れない(サーバ保存進捗を上書きしない)。
             viewModelScope.launch {
                 settleFlow
                     .filterNotNull()
                     .debounce(SETTLE_DEBOUNCE_MS)
                     .distinctUntilChanged()
-                    .collect { index -> syncCurrent(index) }
+                    .collect { pages -> syncCurrent(pages) }
             }
             // M4: 実行文脈保存。currentPageをdebounceしてContextStoreへ反映（プロセスkill後のresume用）。
             viewModelScope.launch {
@@ -174,14 +188,31 @@ class ReaderViewModel
             load(serverId, bookId, boundReadListId)
         }
 
-        fun setCurrentPage(index: Int) {
+        /** [lastVisibleIndex]は同時に見えている末尾ページ。見開きや縦読みで最終ページに達したかの判定に使う。 */
+        fun setCurrentPage(
+            index: Int,
+            lastVisibleIndex: Int = index,
+        ) {
             val current = uiStateFlow.value as? ReaderUiState.Ready ?: return
-            if (index == current.currentPage) return
-            val clamped = index.coerceIn(0, current.book.pagesCount - 1)
-            uiStateFlow.value = current.copy(currentPage = clamped)
-            settleFlow.value = clamped
-            contextSaveFlow.value = clamped
-            prefetchController.onPageChanged(clamped)
+            val lastPage = current.book.pages.lastIndex.coerceAtLeast(0)
+            val first = index.coerceIn(0, lastPage)
+            val pages = VisiblePages(first, lastVisibleIndex.coerceIn(first, lastPage))
+            if (pages == visiblePages) return
+            visiblePages = pages
+            unsyncedPages = pages
+            settleFlow.value = pages
+            if (first != current.currentPage) moveTo(current, first)
+        }
+
+        private fun moveTo(
+            current: ReaderUiState.Ready,
+            first: Int,
+        ) {
+            uiStateFlow.value = current.copy(currentPage = first)
+            val pageNumber = current.book.pageNumberAt(first)
+            contextSaveFlow.value = pageNumber
+            // startが済むまでは前に読んでいたBookに束縛されている。現在位置はstart時に渡す。
+            if (prefetchController.isBoundTo(current.book)) prefetchController.onPageChanged(pageNumber)
         }
 
         fun setSpreadMode(mode: SpreadMode) {
@@ -201,24 +232,29 @@ class ReaderViewModel
 
         fun toggleBookmark() {
             val current = uiStateFlow.value as? ReaderUiState.Ready ?: return
-            val index = current.currentPage
-            val pageNumber =
-                current.book.pages
-                    .getOrNull(index)
-                    ?.number ?: (index + 1)
+            val pageNumber = current.book.pageNumberAt(current.currentPage)
             viewModelScope.launch {
                 bookmarkRepository.toggle(current.server.id, current.book.id, pageNumber)
             }
         }
 
-        private fun syncCurrent(index: Int) {
+        private suspend fun syncCurrent(pages: VisiblePages) {
             val current = uiStateFlow.value as? ReaderUiState.Ready ?: return
             val book = current.book
-            val page = book.pages.getOrNull(index)?.number ?: (index + 1)
-            val completed = index >= book.pagesCount - 1
-            viewModelScope.launch {
-                readProgressSyncEngine.sync(current.server, book.id, page, completed)
-            }
+            readProgressSyncEngine.sync(
+                server = current.server,
+                bookId = book.id,
+                page = book.pageNumberAt(pages.last),
+                completed = pages.last >= book.pagesCount - 1,
+            )
+            if (unsyncedPages == pages) unsyncedPages = null
+        }
+
+        private fun BookDetail.pageNumberAt(index: Int): Int = pages.getOrNull(index)?.number ?: (index + 1)
+
+        private fun PrefetchController.isBoundTo(book: BookDetail): Boolean {
+            val sameServer = boundServerId == book.serverId
+            return sameServer && boundBookId == book.id
         }
 
         private fun load(
@@ -233,20 +269,26 @@ class ReaderViewModel
                     uiStateFlow.value = ReaderUiState.Error(KomgaError.Unknown("Server $serverId not found"))
                     return@launch
                 }
+                // 未送信の進捗を先に送り、サーバから読み取る再開位置を最新にする。
+                readProgressSyncEngine.flushPending(server)
                 when (val result = readerRepository.loadBook(server, bookId)) {
                     is KomgaResult.Success -> {
                         loadedBook = result.value
                         val globalDefault = readingDirectionStore.readingDirection.first()
                         val direction = result.value.readingDirection ?: globalDefault
+                        val initialPage =
+                            result.value.pages
+                                .indexOfFirst { it.number == result.value.lastReadPage }
+                                .coerceAtLeast(0)
+                        visiblePages = VisiblePages(initialPage, initialPage)
                         uiStateFlow.value =
                             ReaderUiState.Ready(
                                 book = result.value,
                                 readingDirection = direction,
-                                currentPage = 0,
+                                currentPage = initialPage,
                                 server = server,
                             )
                         startPrefetch(server, result.value, readListId)
-                        viewModelScope.launch { readProgressSyncEngine.flushPending(server) }
                     }
                     is KomgaResult.Failure ->
                         uiStateFlow.value = ReaderUiState.Error(result.error)
@@ -283,12 +325,12 @@ class ReaderViewModel
                     null
                 }
 
-            // 実行文脈を永続化（start時1回。currentPageは0-based）。nextBookId/pagesCountで復元時の再解決を回避。
+            // 実行文脈を永続化（start時1回）。nextBookId/pagesCountで復元時の再解決を回避。
             val ctx =
                 PrefetchContext(
                     serverId = server.id,
                     bookId = book.id,
-                    currentPage = 0,
+                    currentPage = currentPageNumber(book),
                     nextBookId = nextBook?.bookId,
                     nextBookPagesCount = nextBook?.pagesCount,
                 )
@@ -297,7 +339,7 @@ class ReaderViewModel
 
             // 同一Bookで既に稼働中（バックグラウンド継続中の再bind等）ならstartを省略し、状態観測だけ再開。
             val alreadyRunningSameBook =
-                prefetchController.boundBookId == book.id &&
+                prefetchController.isBoundTo(book) &&
                     prefetchController.state.value is PrefetchState.Running
 
             prefetchStateJob =
@@ -310,16 +352,22 @@ class ReaderViewModel
                     }
                 }
 
-            if (!alreadyRunningSameBook) {
-                prefetchController.start(server, book, 0, nextBook)
+            // 次冊の解決中にもページは送られるため、位置はここで読み直す。
+            if (alreadyRunningSameBook) {
+                prefetchController.onPageChanged(currentPageNumber(book))
+            } else {
+                prefetchController.start(server, book, currentPageNumber(book), nextBook)
             }
         }
+
+        private fun currentPageNumber(book: BookDetail): Int = book.pageNumberAt(visiblePages.first)
 
         override fun onCleared() {
             super.onCleared()
             // M4: PrefetchControllerはApplication SingletonでVMライフサイクルを超えて常駐。
             // VM側の状態観測だけ切り、Controllerの稼働は Coordinator/Worker が背面時に引き継ぐ。
             prefetchStateJob?.cancel()
+            unsyncedPages?.let { pages -> applicationScope.launch { syncCurrent(pages) } }
         }
     }
 

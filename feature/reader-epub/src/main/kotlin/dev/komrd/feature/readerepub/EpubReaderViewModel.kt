@@ -145,7 +145,8 @@ class EpubReaderViewModel
             uiStateFlow.value = current.copy(currentChapterIndex = clamped, locator = locator)
             settleFlow.value = locator
             contextSaveFlow.value = clamped
-            prefetchController.onPageChanged(clamped)
+            // startが済むまでは前に読んでいたBookに束縛されている。現在位置はstart時に渡す。
+            if (prefetchController.boundBookId == current.book.id) prefetchController.onPageChanged(clamped)
         }
 
         /** 次章へ。 */
@@ -208,6 +209,8 @@ class EpubReaderViewModel
                         val manifest = manifestResult.value
                         val book = bookDetailStub(server, bookId, manifest)
                         loadedBook = book
+                        // 未送信の進捗を先に送り、サーバから読み取る再開位置を最新にする(他book含むServer単位)。
+                        epubProgressSyncEngine.flushPending(server)
                         val resumeLocator = loadProgressionOrNull(server, bookId)
                         val initialChapter = resumeLocator?.let { chapterIndexFor(it, manifest) } ?: 0
                         val locator =
@@ -220,8 +223,6 @@ class EpubReaderViewModel
                                 locator = locator,
                             )
                         startPrefetch(server, book, readListId)
-                        // 復帰時一括drain(他book含むServer単位)。本bookは下のsyncCurrentで送る。
-                        viewModelScope.launch { epubProgressSyncEngine.flushPending(server) }
                     }
                 }
             }
@@ -311,7 +312,7 @@ class EpubReaderViewModel
                 PrefetchContext(
                     serverId = server.id,
                     bookId = book.id,
-                    currentPage = 0,
+                    currentPage = currentChapterIndex(),
                     nextBookId = nextBook?.bookId,
                     nextBookPagesCount = nextBook?.pagesCount,
                 )
@@ -332,9 +333,16 @@ class EpubReaderViewModel
                     }
                 }
 
-            if (!alreadyRunningSameBook) {
-                prefetchController.start(server, book, 0, nextBook)
+            if (alreadyRunningSameBook) {
+                prefetchController.onPageChanged(currentChapterIndex())
+            } else {
+                prefetchController.start(server, book, currentChapterIndex(), nextBook)
             }
+        }
+
+        private fun currentChapterIndex(): Int {
+            val ready = uiStateFlow.value as? EpubReaderUiState.Ready
+            return ready?.currentChapterIndex ?: 0
         }
 
         private fun bookDetailStub(

@@ -86,6 +86,28 @@ class PrefetchStoreImplTest {
         }
 
     @Test
+    fun get_indexWithoutFile_isMissAndDropsIndex() =
+        runTest {
+            val entry =
+                store.put("s1", "b1", "2", PrefetchStore.RESOURCE_KIND_PAGE, "full", byteArrayOf(1), etag = null)
+            entry.file.delete()
+
+            assertNull(store.get("s1", "b1", "2", "full"))
+            assertNull(dao.find("s1", "b1", "2", "full"))
+        }
+
+    @Test
+    fun put_sameKey_doesNotDisturbReaderOfPreviousFile() =
+        runTest {
+            val first =
+                store.put("s1", "b1", "2", PrefetchStore.RESOURCE_KIND_PAGE, "full", byteArrayOf(1, 2, 3), etag = null)
+            first.file.inputStream().use { reading ->
+                store.put("s1", "b1", "2", PrefetchStore.RESOURCE_KIND_PAGE, "full", byteArrayOf(9), etag = null)
+                assertEquals(listOf<Byte>(1, 2, 3), reading.readBytes().toList())
+            }
+        }
+
+    @Test
     fun get_miss_returnsNull() = runTest { assertNull(store.get("s1", "b1", "2", "full")) }
 
     @Test

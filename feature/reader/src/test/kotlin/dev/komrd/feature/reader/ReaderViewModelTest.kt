@@ -1,8 +1,10 @@
 package dev.komrd.feature.reader
 
+import androidx.lifecycle.ViewModelStore
 import app.cash.turbine.test
 import dev.komrd.core.cache.PrefetchEntry
 import dev.komrd.core.cache.PrefetchStore
+import dev.komrd.core.cache.ResourceFetchLocks
 import dev.komrd.core.cache.ThumbnailStore
 import dev.komrd.core.common.error.CertificateInfo
 import dev.komrd.core.common.error.KomgaError
@@ -31,8 +33,10 @@ import dev.komrd.core.prefetch.PrefetchContextStore
 import dev.komrd.core.prefetch.PrefetchController
 import dev.komrd.core.prefetch.PrefetchState
 import dev.komrd.core.sync.ReadProgressSyncEngine
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -336,6 +340,87 @@ class ReaderViewModelTest {
         }
 
     @Test
+    fun bind_resumesFromLastReadPage_andPrefetchesFromThere() =
+        runTest(testDispatcher) {
+            val engine = FakeReadProgressSyncEngine()
+            val controller = FakePrefetchController()
+            val book = threePages().copy(lastReadPage = 2)
+            val vm =
+                viewModel(
+                    readerRepository = FakeReaderRepository { KomgaResult.Success(book) },
+                    readProgressSyncEngine = engine,
+                    prefetchController = controller,
+                )
+            vm.bind("s1", "book-1")
+            advanceUntilIdle()
+
+            assertEquals(1, (vm.uiState.value as ReaderUiState.Ready).currentPage)
+            assertEquals(listOf(2), controller.pageNumbers)
+            assertTrue("開いただけでは進捗を送らない", engine.syncCalls.isEmpty())
+
+            vm.setCurrentPage(2)
+            assertEquals("ページ番号(1始まり)で伝える", listOf(2, 3), controller.pageNumbers)
+        }
+
+    @Test
+    fun pageTurnedWhileResolvingNextBook_prefetchStartsFromThatPage() =
+        runTest(testDispatcher) {
+            val controller = FakePrefetchController()
+            val vm =
+                viewModel(
+                    readerRepository = FakeReaderRepository { KomgaResult.Success(threePages().copy(seriesId = "x")) },
+                    prefetchController = controller,
+                    nextBookResolver = FakeNextBookResolver(delayMillis = 1_000),
+                )
+            vm.bind("s1", "book-1")
+            testScheduler.advanceTimeBy(500)
+            vm.setCurrentPage(2)
+            advanceUntilIdle()
+
+            assertEquals(listOf(3), controller.pageNumbers)
+        }
+
+    @Test
+    fun lastSpreadVisible_syncsCompleted() =
+        runTest(testDispatcher) {
+            val engine = FakeReadProgressSyncEngine()
+            val vm =
+                viewModel(
+                    readerRepository = FakeReaderRepository { KomgaResult.Success(threePages()) },
+                    readProgressSyncEngine = engine,
+                )
+            vm.bind("s1", "book-1")
+            advanceUntilIdle()
+
+            vm.setCurrentPage(1, lastVisibleIndex = 2)
+            advanceUntilIdle()
+
+            assertEquals(listOf("s1", "book-1", 3, true), engine.syncCalls.single())
+        }
+
+    @Test
+    fun closingBeforeDebounce_stillSyncsLastPosition() =
+        runTest(testDispatcher) {
+            val engine = FakeReadProgressSyncEngine()
+            val vm =
+                viewModel(
+                    readerRepository = FakeReaderRepository { KomgaResult.Success(threePages()) },
+                    readProgressSyncEngine = engine,
+                )
+            val store = ViewModelStore().apply { put("reader", vm) }
+            vm.bind("s1", "book-1")
+            advanceUntilIdle()
+
+            vm.setCurrentPage(2)
+            store.clear()
+            advanceUntilIdle()
+
+            assertEquals(listOf("s1", "book-1", 3, true), engine.syncCalls.single())
+        }
+
+    private fun threePages() = bookDetail("book-1").copy(pages = (1..3).map { BookPage(it, "u$it") })
+
+    @Test
     fun setSpreadMode_propagatesToStore() =
         runTest(testDispatcher) {
             val spreadStore = FakeSpreadModeStore(SpreadMode.LANDSCAPE_ONLY)
@@ -533,6 +618,7 @@ class ReaderViewModelTest {
                         ),
                     prefetchStore = NoOpPrefetchStore,
                     thumbnailStore = NoOpThumbnailStore,
+                    fetchLocks = ResourceFetchLocks(),
                 ),
             readProgressSyncEngine = readProgressSyncEngine,
             prefetchController = prefetchController,
@@ -540,6 +626,7 @@ class ReaderViewModelTest {
             prefetchContextStore = prefetchContextStore,
             nextBookResolver = nextBookResolver,
             bookmarkRepository = bookmarkRepository,
+            applicationScope = CoroutineScope(testDispatcher),
         )
 
     private fun server() =
@@ -671,17 +758,28 @@ internal class FakePrefetchController(
     private val stateFlow: StateFlow<PrefetchState> = MutableStateFlow(PrefetchState.Idle),
 ) : PrefetchController {
     override val state: StateFlow<PrefetchState> = stateFlow
-    override val boundServerId: String? = null
-    override val boundBookId: String? = null
+    override var boundServerId: String? = null
+        private set
+    override var boundBookId: String? = null
+        private set
+
+    /** start / onPageChangedで渡されたページ番号。 */
+    val pageNumbers = mutableListOf<Int>()
 
     override suspend fun start(
         server: Server,
         currentBook: BookDetail,
         currentPageNumber: Int,
         nextBook: dev.komrd.core.model.NextBook?,
-    ) = Unit
+    ) {
+        boundServerId = server.id
+        boundBookId = currentBook.id
+        pageNumbers += currentPageNumber
+    }
 
-    override fun onPageChanged(pageNumber: Int) = Unit
+    override fun onPageChanged(currentPageNumber: Int) {
+        pageNumbers += currentPageNumber
+    }
 
     override fun demand(
         bookId: String,
@@ -713,12 +811,17 @@ internal class FakePrefetchContextStore : PrefetchContextStore {
     }
 }
 
-private class FakeNextBookResolver : dev.komrd.core.data.prefetch.NextBookResolver {
+private class FakeNextBookResolver(
+    private val delayMillis: Long = 0L,
+) : dev.komrd.core.data.prefetch.NextBookResolver {
     override suspend fun resolve(
         server: Server,
         currentBookId: String,
         context: dev.komrd.core.model.ReadingContext,
-    ): KomgaResult<dev.komrd.core.model.NextBook?> = KomgaResult.Success(null)
+    ): KomgaResult<dev.komrd.core.model.NextBook?> {
+        delay(delayMillis)
+        return KomgaResult.Success(null)
+    }
 }
 
 /**

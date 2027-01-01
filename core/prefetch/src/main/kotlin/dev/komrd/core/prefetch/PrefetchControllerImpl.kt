@@ -1,6 +1,9 @@
 package dev.komrd.core.prefetch
 
+import android.database.SQLException
+import android.util.Log
 import dev.komrd.core.cache.PrefetchStore
+import dev.komrd.core.cache.ResourceFetchLocks
 import dev.komrd.core.common.error.KomgaError
 import dev.komrd.core.common.result.KomgaResult
 import dev.komrd.core.data.epub.EpubRepository
@@ -28,7 +31,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
-import java.util.concurrent.atomic.AtomicInteger
+import java.io.IOException
 import kotlin.coroutines.coroutineContext
 import kotlin.math.pow
 
@@ -46,34 +49,44 @@ class PrefetchControllerImpl(
     @ApplicationScope private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val epubRepository: EpubRepository? = null,
     private val resourceFetcher: ResourceFetcher? = null,
+    private val fetchLocks: ResourceFetchLocks = ResourceFetchLocks(),
 ) : PrefetchController {
+    /** 1冊分の先読み。旧Bookのワーカーが新Bookの状態に触れないよう、可変状態をここへ閉じる。 */
+    private class Session(
+        val server: Server,
+        val book: BookDetail,
+        val nextBook: NextBook?,
+        @Volatile var pageNumber: Int,
+    ) {
+        // 次冊(NextBook)の媒体プロファイルは未携帯のため現Book基準の近似とする(クロス媒体Seriesは稀)。
+        val mediaProfile: BookMediaProfile get() = book.mediaProfile
+        val prefetchChannel = Channel<PrefetchTarget>(Channel.UNLIMITED)
+        val demandChannel = Channel<PrefetchTarget>(Channel.UNLIMITED)
+        val jobs = mutableListOf<Job>()
+        var enqueueJob: Job? = null
+
+        // 画像系はnull。manifest取得失敗時もnullでEPUB prefetchをスキップ(表示は継続)。
+        @Volatile var epubManifest: EpubManifest? = null
+
+        /** 現Windowの未完了target。取得中のものも含む。 */
+        val pending = mutableSetOf<PrefetchTarget>()
+        val inFlight = mutableSetOf<PrefetchTarget>()
+        var total = 0
+    }
+
+    /** [session]の差し替えと、Session内のpending/inFlight/total/Channel投入を保護する。 */
+    private val lock = Any()
+
+    @Volatile private var session: Session? = null
     private val _state = MutableStateFlow<PrefetchState>(PrefetchState.Idle)
     override val state: StateFlow<PrefetchState> = _state.asStateFlow()
 
-    override val boundServerId: String? get() = server?.id
-    override val boundBookId: String? get() = currentBook?.id
+    override val boundServerId: String? get() = session?.server?.id
+    override val boundBookId: String? get() = session?.book?.id
 
     private val pausedState = MutableStateFlow(false)
-    private val remaining = AtomicInteger(0)
-    private val total = AtomicInteger(0)
 
-    private val workers = mutableListOf<Job>()
-    private var policyJob: Job? = null
-    private var enqueueJob: Job? = null
-    private var prefetchChannel: Channel<PrefetchTarget> = Channel(Channel.UNLIMITED)
-    private var demandChannel: Channel<PrefetchTarget> = Channel(Channel.UNLIMITED)
-
-    private var server: Server? = null
-    private var currentBook: BookDetail? = null
-    private var evictionConfig: PrefetchEvictionConfig = PrefetchEvictionConfig()
-    private var nextBook: NextBook? = null
-    private var currentPageNumber: Int = 0
-
-    // 次冊(NextBook)の媒体プロファイルは未携帯のため現Book基準の近似とする(クロス媒体Seriesは稀)。
-    private var mediaProfile: BookMediaProfile = BookMediaProfile.IMAGE
-
-    // 画像系取得時はnull。manifest取得失敗時はnullでEPUB prefetchをスキップ(表示は継続)。
-    private var epubManifest: EpubManifest? = null
+    @Volatile private var evictionConfig: PrefetchEvictionConfig = PrefetchEvictionConfig()
 
     override suspend fun start(
         server: Server,
@@ -81,60 +94,62 @@ class PrefetchControllerImpl(
         currentPageNumber: Int,
         nextBook: NextBook?,
     ) {
-        stop()
-        this.server = server
-        this.currentBook = currentBook
-        this.nextBook = nextBook
-        this.currentPageNumber = currentPageNumber
-        this.mediaProfile = currentBook.mediaProfile
-        this.epubManifest = null
         // 並列数・破棄予算を設定Flowから最新取得（M4: Singleton化してもセッション開始時に設定変更を反映）。
         val parallelism = parallelismFlow.first().coerceAtLeast(1)
         evictionConfig = evictionConfigFlow.first()
-        prefetchChannel = Channel(Channel.UNLIMITED)
-        demandChannel = Channel(Channel.UNLIMITED)
-        repeat(parallelism) { workers += scope.launch { workerLoop() } }
-        policyJob =
-            scope.launch {
-                networkPolicy.decisions.collect { decision ->
-                    when (decision) {
-                        NetworkDecision.Run -> resume()
-                        is NetworkDecision.Pause -> pause()
+        val started = Session(server, currentBook, nextBook, currentPageNumber)
+        synchronized(lock) {
+            stop()
+            session = started
+            repeat(parallelism) { started.jobs += scope.launch { workerLoop(started) } }
+            started.jobs +=
+                scope.launch {
+                    networkPolicy.decisions.collect { decision ->
+                        when (decision) {
+                            NetworkDecision.Run -> resume()
+                            is NetworkDecision.Pause -> pause()
+                        }
                     }
                 }
-            }
-        scope.launch { evictCurrentWindow() }
-        // EPUB媒体はmanifest取得が必要(追加ネットワーク)。失敗時は非致命(prefetch無しで表示続行)。
-        if (mediaProfile.isEpub && epubRepository != null) {
-            val manifest = withContext(dispatcher) { epubRepository.loadManifest(server, currentBook.id) }
-            if (manifest is KomgaResult.Success) this.epubManifest = manifest.value
+            started.jobs += scope.launch { withContext(dispatcher) { evictor.evict(windowOf(started)) } }
         }
-        enqueueWindow(currentPageNumber)
+        // EPUB媒体はmanifest取得が必要(追加ネットワーク)。失敗時は非致命(prefetch無しで表示続行)。
+        if (started.mediaProfile.isEpub && epubRepository != null) {
+            val manifest = withContext(dispatcher) { epubRepository.loadManifest(server, currentBook.id) }
+            if (manifest is KomgaResult.Success) started.epubManifest = manifest.value
+        }
+        enqueueWindow(started)
     }
 
     override fun onPageChanged(currentPageNumber: Int) {
-        if (currentBook == null) return
-        this.currentPageNumber = currentPageNumber
-        drainPrefetch()
-        enqueueJob?.cancel()
-        enqueueJob = scope.launch { enqueueWindow(currentPageNumber) }
+        synchronized(lock) {
+            val current = session ?: return
+            current.pageNumber = currentPageNumber
+            drainChannel(current)
+            current.enqueueJob?.cancel()
+            current.enqueueJob = scope.launch { enqueueWindow(current) }
+        }
     }
 
     override fun demand(
         bookId: String,
         pageNumber: Int,
     ) {
-        val target = demandTarget(bookId, pageNumber) ?: return
-        demandChannel.trySend(target).getOrThrow()
+        synchronized(lock) {
+            val current = session ?: return
+            val target = demandTarget(current, bookId, pageNumber) ?: return
+            current.demandChannel.trySend(target).getOrThrow()
+        }
     }
 
     /** 画像系はpageNumber→PAGE target。EPUBは章インデックス→HTML target(manifest要)。 */
     private fun demandTarget(
+        session: Session,
         bookId: String,
         pageNumber: Int,
     ): PrefetchTarget? =
-        if (mediaProfile.isEpub) {
-            val manifest = epubManifest ?: return null
+        if (session.mediaProfile.isEpub) {
+            val manifest = session.epubManifest ?: return null
             val chapter = manifest.readingOrder.getOrNull(pageNumber) ?: return null
             PrefetchTarget(bookId, chapter.href, PrefetchStore.RESOURCE_KIND_HTML, PrefetchStore.VARIANT_FULL)
         } else {
@@ -142,7 +157,7 @@ class PrefetchControllerImpl(
                 bookId,
                 pageNumber.toString(),
                 PrefetchStore.RESOURCE_KIND_PAGE,
-                variantFor(mediaProfile),
+                variantFor(session.mediaProfile),
                 pageNumber,
             )
         }
@@ -156,83 +171,92 @@ class PrefetchControllerImpl(
     }
 
     override fun stop() {
-        workers.forEach { it.cancel() }
-        workers.clear()
-        policyJob?.cancel()
-        policyJob = null
-        enqueueJob?.cancel()
-        enqueueJob = null
-        prefetchChannel.close()
-        demandChannel.close()
-        remaining.set(0)
-        total.set(0)
-        _state.value = PrefetchState.Idle
-    }
-
-    private fun currentWindow(): ProtectedWindow? {
-        val s = server
-        val book = currentBook
-        return if (s != null && book != null) {
-            val chapterHref = epubManifest?.readingOrder?.getOrNull(currentPageNumber)?.href
-            ProtectedWindow(s.id, book.id, currentPageNumber, nextBook?.bookId, currentPageNumber, chapterHref)
-        } else {
-            null
-        }
-    }
-
-    /** [currentWindow]基準で破棄を実行(start時呼出・IO dispatcherへ切替)。 */
-    private suspend fun evictCurrentWindow() {
-        val window = currentWindow() ?: return
-        withContext(dispatcher) { evictor.evict(window) }
-    }
-
-    /** 現Windowの未処理targetを破棄し残りカウンタを合わせる（再センタリング前に呼ぶ）。 */
-    private fun drainPrefetch() {
-        while (prefetchChannel.tryReceive().getOrNull() != null) {
-            remaining.updateAndGet { (it - 1).coerceAtLeast(0) }
-        }
-        updateState()
-    }
-
-    /** Windowを計算し、キャッシュ済みを除外してprefetchChannelへenqueue。 */
-    private suspend fun enqueueWindow(currentPageNumber: Int) {
-        val book = currentBook
-        val srv = server
-        if (book == null || srv == null) return
-        val targets =
-            if (mediaProfile.isEpub) {
-                val manifest = epubManifest ?: return
-                PrefetchPlanner.planEpub(book.id, manifest, currentPageNumber, nextBookManifests = null)
-            } else {
-                PrefetchPlanner.plan(book, currentPageNumber, nextBook)
+        synchronized(lock) {
+            session?.let { stopped ->
+                stopped.jobs.forEach { it.cancel() }
+                stopped.enqueueJob?.cancel()
+                stopped.prefetchChannel.close()
+                stopped.demandChannel.close()
             }
+            session = null
+            _state.value = PrefetchState.Idle
+        }
+    }
+
+    private fun windowOf(session: Session): ProtectedWindow {
+        val page = session.pageNumber
+        val chapterHref =
+            session.epubManifest
+                ?.readingOrder
+                ?.getOrNull(page)
+                ?.href
+        return ProtectedWindow(session.server.id, session.book.id, page, session.nextBook?.bookId, page, chapterHref)
+    }
+
+    /** 未着手targetをChannelから取り出す。[lock]保持中に呼ぶ。 */
+    private fun drainChannel(session: Session): List<PrefetchTarget> =
+        generateSequence { session.prefetchChannel.tryReceive().getOrNull() }.toList()
+
+    /** 予算超過時に残りの先読みを打ち切る。 */
+    private fun abandonRemaining(session: Session) {
+        synchronized(lock) {
+            session.pending -= drainChannel(session).toSet()
+            publishState(session)
+        }
+    }
+
+    /** Windowを計算し、キャッシュ済み・取得中を除外してprefetchChannelへenqueue。 */
+    private suspend fun enqueueWindow(session: Session) {
+        val page = session.pageNumber
+        val targets = planWindow(session, page) ?: return
         val uncached =
             withContext(dispatcher) {
-                targets.filter { target ->
-                    store.get(srv.id, target.bookId, target.resourcePath, target.variant) == null
-                }
+                val cached =
+                    targets
+                        .map { it.bookId }
+                        .distinct()
+                        .flatMap { store.listByBook(session.server.id, it) }
+                        .mapTo(mutableSetOf()) { Triple(it.bookId, it.resourcePath, it.variant) }
+                targets.filterNot { Triple(it.bookId, it.resourcePath, it.variant) in cached }
             }
-        total.set(uncached.size)
-        remaining.set(uncached.size)
-        for (target in uncached) prefetchChannel.trySend(target).getOrThrow()
-        updateState()
+        synchronized(lock) {
+            // 計算中にBookやページが変わっていれば、後発のenqueueWindowに任せる。
+            if (this.session !== session || session.pageNumber != page) return
+            drainChannel(session)
+            session.pending.clear()
+            session.pending += uncached
+            session.total = uncached.size
+            for (target in uncached) {
+                if (target !in session.inFlight) session.prefetchChannel.trySend(target).getOrThrow()
+            }
+            publishState(session)
+        }
     }
 
-    private fun updateState() {
-        val r = remaining.get()
-        _state.value = if (r <= 0) PrefetchState.Idle else PrefetchState.Running(r, total.get())
+    private fun planWindow(
+        session: Session,
+        page: Int,
+    ): List<PrefetchTarget>? =
+        if (session.mediaProfile.isEpub) {
+            session.epubManifest?.let { manifest ->
+                PrefetchPlanner.planEpub(session.book.id, manifest, page, nextBookManifests = null)
+            }
+        } else {
+            PrefetchPlanner.plan(session.book, page, session.nextBook)
+        }
+
+    /** [lock]保持中に呼ぶ。停止・差し替え済みSessionの状態は公開しない。 */
+    private fun publishState(session: Session) {
+        if (this.session !== session) return
+        val remaining = session.pending.size
+        _state.value =
+            if (remaining == 0) PrefetchState.Idle else PrefetchState.Running(remaining, session.total)
     }
 
-    private fun onTargetDone() {
-        remaining.updateAndGet { (it - 1).coerceAtLeast(0) }
-        updateState()
-    }
-
-    private suspend fun workerLoop() {
+    private suspend fun workerLoop(session: Session) {
         try {
             while (coroutineContext.isActive) {
-                val task = nextTarget()
-                fetchTarget(task)
+                fetchTarget(session, nextTarget(session))
             }
         } catch (_: CancellationException) {
             // stop()/start()でcancelされた
@@ -241,84 +265,112 @@ class PrefetchControllerImpl(
         }
     }
 
-    private suspend fun nextTarget(): FetchTask {
+    private suspend fun nextTarget(session: Session): PrefetchTarget {
         awaitNotPaused()
-        return pollFetch() ?: selectFetchTask()
+        return session.demandChannel.tryReceive().getOrNull()
+            ?: session.prefetchChannel.tryReceive().getOrNull()
+            ?: select {
+                session.demandChannel.onReceive { it }
+                session.prefetchChannel.onReceive { it }
+            }
     }
-
-    private fun pollFetch(): FetchTask? =
-        demandChannel.tryReceive().getOrNull()?.let { FetchTask(it, false) }
-            ?: prefetchChannel.tryReceive().getOrNull()?.let { FetchTask(it, true) }
-
-    private suspend fun selectFetchTask(): FetchTask =
-        select {
-            demandChannel.onReceive { FetchTask(it, false) }
-            prefetchChannel.onReceive { FetchTask(it, true) }
-        }
 
     private suspend fun awaitNotPaused() {
         if (pausedState.value) pausedState.first { !it }
     }
 
-    private suspend fun fetchTarget(task: FetchTask) {
-        val server = this.server
-        if (server == null) {
-            if (task.counts) onTargetDone()
-            return
-        }
-        val target = task.target
-        // ファイルI/Oを伴うStore操作は[dispatcher](prod=IO)へ切替。テストではtest dispatcherで仮想時間整合。
-        val cached =
-            withContext(dispatcher) {
-                store.get(server.id, target.bookId, target.resourcePath, target.variant)
+    private suspend fun fetchTarget(
+        session: Session,
+        target: PrefetchTarget,
+    ) {
+        // 別ワーカーが取得中なら、完了処理もそちらに任せる。
+        if (!synchronized(lock) { session.inFlight.add(target) }) return
+        try {
+            val result = fetchWithBackoff(session, target)
+            if (result is KomgaResult.Success) {
+                val overBudget =
+                    withContext(dispatcher) {
+                        evictor.evict(windowOf(session))
+                        store.sumBytes() > evictionConfig.maxBytes
+                    }
+                // 打ち切り: evict後も予算超 = Window自体が予算超。残りprefetchを破棄(demandは維持)。
+                if (overBudget) abandonRemaining(session)
             }
-        if (cached != null) {
-            if (task.counts) onTargetDone()
-            return
+        } catch (e: IOException) {
+            // 容量不足など。先読みは補助機能のため、このtargetだけ諦めて続ける。
+            Log.w(TAG, "Failed to store ${target.bookId}/${target.resourcePath}", e)
+        } catch (e: SQLException) {
+            // 先読み中にサーバが削除された場合の外部キー制約違反など。
+            Log.w(TAG, "Failed to index ${target.bookId}/${target.resourcePath}", e)
+        } finally {
+            synchronized(lock) {
+                session.inFlight -= target
+                session.pending -= target
+                publishState(session)
+            }
         }
-        val result = fetchWithBackoff(server, target)
-        if (result is KomgaResult.Success) {
-            val overBudget =
-                withContext(dispatcher) {
-                    store.put(
-                        serverId = server.id,
-                        bookId = target.bookId,
-                        resourcePath = target.resourcePath,
-                        resourceKind = target.resourceKind,
-                        variant = target.variant,
-                        bytes = result.value,
-                        etag = null,
-                    )
-                    currentWindow()?.let { evictor.evict(it) }
-                    store.sumBytes() > evictionConfig.maxBytes
-                }
-            // 打ち切り: evict後も予算超 = Window自体が予算超。残りprefetchを破棄(demandは維持)。
-            if (overBudget) drainPrefetch()
-        }
-        if (task.counts) onTargetDone()
     }
 
     private suspend fun fetchWithBackoff(
-        server: Server,
+        session: Session,
         target: PrefetchTarget,
-    ): KomgaResult<ByteArray> {
+    ): KomgaResult<Unit> {
         var attempt = 0
         while (true) {
-            val result =
-                when (target.resourceKind) {
-                    PrefetchStore.RESOURCE_KIND_PAGE ->
-                        pageFetcher.fetch(server, target.bookId, target.pageNumber ?: 1, mediaProfile)
-                    else ->
-                        resourceFetcher?.fetch(server, target.bookId, target.resourcePath)
-                            ?: KomgaResult.Failure(KomgaError.Unknown("ResourceFetcher unavailable"))
-                }
-            if (result is KomgaResult.Success) return result
-            val error = (result as KomgaResult.Failure).error
+            val result = fetchAndStore(session, target)
+            val error = (result as? KomgaResult.Failure)?.error ?: return result
             if (!isRetryable(error) || attempt >= backoff.maxAttempts) return result
             delay(backoff.delayFor(attempt))
+            // 圏外のまま試行回数を使い切ると、復帰後もこのtargetが欠けたままになる。
+            awaitNotPaused()
             attempt++
         }
     }
+
+    /** ロックは1試行ごとに解放し、バックオフ中に表示側の取得を待たせない。 */
+    private suspend fun fetchAndStore(
+        session: Session,
+        target: PrefetchTarget,
+    ): KomgaResult<Unit> {
+        val serverId = session.server.id
+        return fetchLocks.withLock(serverId, target.bookId, target.resourcePath, target.variant) {
+            // ファイルI/Oを伴うStore操作は[dispatcher](prod=IO)へ切替。テストではtest dispatcherで仮想時間整合。
+            val cached =
+                withContext(dispatcher) {
+                    store.get(serverId, target.bookId, target.resourcePath, target.variant)
+                }
+            if (cached != null) return@withLock KomgaResult.Success(Unit)
+            when (val result = download(session, target)) {
+                is KomgaResult.Failure -> result
+                is KomgaResult.Success -> {
+                    withContext(dispatcher) {
+                        store.put(
+                            serverId = serverId,
+                            bookId = target.bookId,
+                            resourcePath = target.resourcePath,
+                            resourceKind = target.resourceKind,
+                            variant = target.variant,
+                            bytes = result.value,
+                            etag = null,
+                        )
+                    }
+                    KomgaResult.Success(Unit)
+                }
+            }
+        }
+    }
+
+    private suspend fun download(
+        session: Session,
+        target: PrefetchTarget,
+    ): KomgaResult<ByteArray> =
+        when (target.resourceKind) {
+            PrefetchStore.RESOURCE_KIND_PAGE ->
+                pageFetcher.fetch(session.server, target.bookId, target.pageNumber ?: 1, session.mediaProfile)
+            else ->
+                resourceFetcher?.fetch(session.server, target.bookId, target.resourcePath)
+                    ?: KomgaResult.Failure(KomgaError.Unknown("ResourceFetcher unavailable"))
+        }
 
     private fun isRetryable(error: KomgaError): Boolean =
         when (error) {
@@ -331,10 +383,9 @@ class PrefetchControllerImpl(
             -> false
         }
 
-    private data class FetchTask(
-        val target: PrefetchTarget,
-        val counts: Boolean,
-    )
+    private companion object {
+        const val TAG = "PrefetchController"
+    }
 }
 
 /**

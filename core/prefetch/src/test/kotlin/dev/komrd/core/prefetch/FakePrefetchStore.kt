@@ -17,6 +17,9 @@ class FakePrefetchStore : PrefetchStore {
     private val bytesStore = mutableMapOf<Key, ByteArray>()
     private val clock = AtomicLong(1_000L)
 
+    /** resourcePathごとに保存失敗を注入する。nullなら成功。 */
+    var putFailure: (resourcePath: String) -> Exception? = { null }
+
     override suspend fun put(
         serverId: String,
         bookId: String,
@@ -26,6 +29,7 @@ class FakePrefetchStore : PrefetchStore {
         bytes: ByteArray,
         etag: String?,
     ): PrefetchEntry {
+        putFailure(resourcePath)?.let { throw it }
         val key = Key(serverId, bookId, resourcePath, variant)
         val now = clock.incrementAndGet()
         val entry =
