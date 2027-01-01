@@ -2,6 +2,7 @@ package dev.komrd.core.prefetch
 
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -24,7 +25,7 @@ class PrefetchEvictorTest {
             val threshold = now - 3 * PrefetchEvictionConfig.DAY_MS
             store.putEntry("s1", "b1", 1, sizeBytes = 100, fetchedAt = threshold - 1, lastAccessedAt = 500)
             store.putEntry("s1", "b1", 2, sizeBytes = 100, fetchedAt = threshold + 1, lastAccessedAt = 600)
-            evictor(store, PrefetchEvictionConfig(), now).evict(window)
+            evictor(store, PrefetchEvictionConfig(), now).evict(window, expireOld = true)
             assertFalse(store.isCached("s1", "b1", 1))
             assertTrue(store.isCached("s1", "b1", 2))
         }
@@ -76,6 +77,37 @@ class PrefetchEvictorTest {
         }
 
     @Test
+    fun evictsUnrelatedBooksFirst_evenWhenReadPagesAreOlder() =
+        runTest {
+            val store = FakePrefetchStore()
+            val config = PrefetchEvictionConfig(retentionDays = 3, maxBytes = 300)
+            store.putEntry("s1", "b1", 1, sizeBytes = 200, fetchedAt = 10_000, lastAccessedAt = 100)
+            store.putEntry("s2", "bx", 1, sizeBytes = 200, fetchedAt = 10_000, lastAccessedAt = 900)
+
+            val stillOver = evictor(store, config, 10_000L).evict(window)
+
+            assertFalse(stillOver)
+            assertFalse(store.isCached("s2", "bx", 1))
+            assertTrue("1件消せば足りるので既読ページは残す", store.isCached("s1", "b1", 1))
+        }
+
+    @Test
+    fun reportsOverBudget_onlyWhenProtectedWindowAloneExceedsLimit() =
+        runTest {
+            val store = FakePrefetchStore()
+            val config = PrefetchEvictionConfig(retentionDays = 3, maxBytes = 300)
+            repeat(250) { page ->
+                store.putEntry("s2", "bx", page, sizeBytes = 10, fetchedAt = 10_000, lastAccessedAt = page.toLong())
+            }
+            assertFalse(evictor(store, config, 10_000L).evict(window))
+            assertEquals(300L, store.sumBytes())
+
+            store.putEntry("s1", "b1", 9, sizeBytes = 400, fetchedAt = 10_000, lastAccessedAt = 1)
+            assertTrue(evictor(store, config, 10_000L).evict(window))
+            assertEquals(400L, store.sumBytes())
+        }
+
+    @Test
     fun noEviction_whenUnderBudget() =
         runTest {
             val store = FakePrefetchStore()
@@ -100,8 +132,7 @@ class PrefetchEvictorTest {
                     currentBookId = "b1",
                     currentPageNumber = 1,
                     nextBookIds = setOf("b2"),
-                    currentChapterIndex = 1,
-                    currentChapterHref = "ch2.xhtml",
+                    unreadResources = setOf("ch2.xhtml"),
                 )
             // 現章(href一致) = 保護
             store.putEpubEntry("s1", "b1", "ch2.xhtml", "HTML", sizeBytes = 200, fetchedAt = now, lastAccessedAt = 100)
@@ -124,8 +155,7 @@ class PrefetchEvictorTest {
                     currentBookId = "b1",
                     currentPageNumber = 0,
                     nextBookIds = emptySet(),
-                    currentChapterIndex = 0,
-                    currentChapterHref = "ch1.xhtml",
+                    unreadResources = setOf("ch1.xhtml"),
                 )
             // 現BookのCSS(章横断共有) = 保護
             store.putEpubEntry("s1", "b1", "style.css", "CSS", sizeBytes = 200, fetchedAt = now, lastAccessedAt = 100)
@@ -148,8 +178,7 @@ class PrefetchEvictorTest {
                     currentBookId = "b1",
                     currentPageNumber = 0,
                     nextBookIds = emptySet(),
-                    currentChapterIndex = 0,
-                    currentChapterHref = "ch1.xhtml",
+                    unreadResources = setOf("ch1.xhtml"),
                 )
             store.putEpubEntry(
                 "s1",
@@ -169,7 +198,7 @@ class PrefetchEvictorTest {
                 fetchedAt = threshold + 1,
                 lastAccessedAt = 100,
             )
-            evictor(store, PrefetchEvictionConfig(), now).evict(epubWindow)
+            evictor(store, PrefetchEvictionConfig(), now).evict(epubWindow, expireOld = true)
             assertFalse("aging超のHTMLは破棄", store.isCachedResource("s1", "b1", "ch1.xhtml"))
             assertTrue("aging内のCSSは保持", store.isCachedResource("s1", "b1", "style.css"))
         }

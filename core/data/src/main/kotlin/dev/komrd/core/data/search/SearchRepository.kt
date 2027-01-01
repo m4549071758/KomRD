@@ -1,8 +1,8 @@
 package dev.komrd.core.data.search
 
 import androidx.paging.Pager
-import androidx.paging.PagingConfig
 import androidx.paging.PagingData
+import dev.komrd.core.data.library.komgaPagingConfig
 import dev.komrd.core.model.Book
 import dev.komrd.core.model.Series
 import dev.komrd.core.model.Server
@@ -19,7 +19,7 @@ open class SearchRepository(
         query: String,
         libraryId: String? = null,
     ): Flow<PagingData<Series>> =
-        Pager(config = pagingConfig()) {
+        Pager(config = komgaPagingConfig()) {
             SearchSeriesPagingSource(
                 client = clientFactory.clientFor(server),
                 server = server,
@@ -34,7 +34,7 @@ open class SearchRepository(
         query: String,
         libraryId: String? = null,
     ): Flow<PagingData<Book>> =
-        Pager(config = pagingConfig()) {
+        Pager(config = komgaPagingConfig()) {
             SearchBookPagingSource(
                 client = clientFactory.clientFor(server),
                 server = server,
@@ -43,14 +43,4 @@ open class SearchRepository(
                 trustStore = trustStore,
             )
         }.flow
-
-    private fun pagingConfig() =
-        PagingConfig(
-            pageSize = SEARCH_PAGE_SIZE,
-            enablePlaceholders = false,
-        )
-
-    private companion object {
-        const val SEARCH_PAGE_SIZE = 20
-    }
 }

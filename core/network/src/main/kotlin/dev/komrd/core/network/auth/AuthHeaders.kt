@@ -2,7 +2,7 @@ package dev.komrd.core.network.auth
 
 internal const val X_AUTH_TOKEN = "X-Auth-Token"
 internal const val X_API_KEY = "X-API-Key"
-private const val AUTHORIZATION = "Authorization"
+internal const val AUTHORIZATION = "Authorization"
 private const val SESSION_REQUEST_VALUE = "true"
 
 internal fun okhttp3.Request.Builder.basicSessionLogin(

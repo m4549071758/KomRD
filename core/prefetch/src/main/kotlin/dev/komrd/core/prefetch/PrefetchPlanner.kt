@@ -6,6 +6,7 @@ import dev.komrd.core.model.EpubChapter
 import dev.komrd.core.model.EpubManifest
 import dev.komrd.core.model.EpubResource
 import dev.komrd.core.model.NextBook
+import dev.komrd.core.model.isEpub
 
 object PrefetchPlanner {
     /** 画像系ページリーダー向けWindow計算。 */
@@ -14,7 +15,6 @@ object PrefetchPlanner {
         currentPageNumber: Int,
         nextBooks: List<NextBook>,
     ): List<PrefetchTarget> {
-        val variant = variantFor(currentBook.mediaProfile)
         val targets = mutableListOf<PrefetchTarget>()
 
         // 現Book: currentPageNumber以降〜末尾。page.numberが一致する位置から、不在なら先頭フォールバック。
@@ -22,24 +22,29 @@ object PrefetchPlanner {
             currentBook.pages.indexOfFirst { it.number == currentPageNumber }.let { if (it < 0) 0 else it }
         for (i in startIndex until currentBook.pages.size) {
             val page = currentBook.pages[i]
-            targets += imageTarget(currentBook.id, page.number, variant)
+            targets += PrefetchTarget.page(currentBook.id, page.number, currentBook.mediaProfile)
         }
+        addNextBooks(nextBooks, targets)
+        return targets
+    }
 
-        // 次Book以降: 読む順に先頭〜末尾(1..pagesCount)。pagesCount<=0なら取得対象なし。
-        for (nextBook in nextBooks) {
+    /** 読む順に各Bookの先頭〜末尾。EPUBはページ画像を持たないため対象外。 */
+    private fun addNextBooks(
+        nextBooks: List<NextBook>,
+        targets: MutableList<PrefetchTarget>,
+    ) {
+        for (nextBook in nextBooks.filterNot { it.mediaProfile.isEpub }) {
             for (pageNumber in 1..nextBook.pagesCount) {
-                targets += imageTarget(nextBook.bookId, pageNumber, variant)
+                targets += PrefetchTarget.page(nextBook.bookId, pageNumber, nextBook.mediaProfile)
             }
         }
-
-        return targets
     }
 
     fun planEpub(
         currentBookId: String,
         currentManifest: EpubManifest,
         currentChapterIndex: Int,
-        nextBookManifests: List<Pair<String, EpubManifest>>? = null,
+        nextBooks: List<NextBook> = emptyList(),
     ): List<PrefetchTarget> {
         val targets = mutableListOf<PrefetchTarget>()
         val seen = mutableSetOf<Pair<String, String>>() // (resourcePath, variant)
@@ -55,18 +60,7 @@ object PrefetchPlanner {
             addResource(currentBookId, resource, targets, seen)
         }
 
-        // 次册: 全章 + 各resources(best-effort・null時スキップ)。
-        if (nextBookManifests != null) {
-            for ((bookId, manifest) in nextBookManifests) {
-                for (chapter in manifest.readingOrder) {
-                    addChapter(bookId, chapter, targets, seen)
-                }
-                for (resource in manifest.resources) {
-                    addResource(bookId, resource, targets, seen)
-                }
-            }
-        }
-
+        addNextBooks(nextBooks, targets)
         return targets
     }
 
@@ -78,13 +72,7 @@ object PrefetchPlanner {
     ) {
         val key = chapter.href to PrefetchStore.VARIANT_FULL
         if (seen.add(key)) {
-            targets +=
-                PrefetchTarget(
-                    bookId,
-                    chapter.href,
-                    PrefetchStore.RESOURCE_KIND_HTML,
-                    PrefetchStore.VARIANT_FULL,
-                )
+            targets += PrefetchTarget.epubResource(bookId, chapter.href, PrefetchStore.RESOURCE_KIND_HTML)
         }
     }
 
@@ -97,7 +85,7 @@ object PrefetchPlanner {
         val kind = resourceKindFor(resource.type)
         val key = resource.href to PrefetchStore.VARIANT_FULL
         if (seen.add(key)) {
-            targets += PrefetchTarget(bookId, resource.href, kind, PrefetchStore.VARIANT_FULL)
+            targets += PrefetchTarget.epubResource(bookId, resource.href, kind)
         }
     }
 
@@ -115,17 +103,4 @@ object PrefetchPlanner {
                 type.contains("xhtml", ignoreCase = true) -> PrefetchStore.RESOURCE_KIND_HTML
             else -> PrefetchStore.RESOURCE_KIND_IMAGE
         }
-
-    private fun imageTarget(
-        bookId: String,
-        pageNumber: Int,
-        variant: String,
-    ): PrefetchTarget =
-        PrefetchTarget(
-            bookId = bookId,
-            resourcePath = pageNumber.toString(),
-            resourceKind = PrefetchStore.RESOURCE_KIND_PAGE,
-            variant = variant,
-            pageNumber = pageNumber,
-        )
 }

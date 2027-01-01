@@ -11,10 +11,13 @@ import dev.komrd.core.model.BookPage
 import dev.komrd.core.model.EpubChapter
 import dev.komrd.core.model.EpubManifest
 import dev.komrd.core.model.EpubResource
+import dev.komrd.core.model.NextBook
 import dev.komrd.core.model.Server
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -249,9 +252,9 @@ class PrefetchControllerImplTest {
             val fetcher = FakePageFetcher()
             val store = FakePrefetchStore()
             val ctrl = controller(this, fetcher, store, parallelism = 1)
+            ctrl.pause()
 
             ctrl.start(server(), book("b1", listOf(1, 2, 3)), currentPageNumber = 1, nextBooks = emptyList())
-            ctrl.pause()
             advanceUntilIdle()
 
             assertTrue("pause中は取得しない", fetcher.calls.isEmpty())
@@ -270,7 +273,8 @@ class PrefetchControllerImplTest {
             val store = FakePrefetchStore()
             // 予算0=必ず予算超。put後ただちに打ち切り(drain)し残りprefetchを停止する。
             val config = PrefetchEvictionConfig(retentionDays = 3, maxBytes = 0)
-            val ctrl = controller(this, fetcher, store, parallelism = 1, evictionConfig = config)
+            val evictor = PrefetchEvictorImpl(store, flowOf(config))
+            val ctrl = controller(this, fetcher, store, parallelism = 1, evictor = evictor)
 
             ctrl.start(server(), book("b1", listOf(1, 2, 3, 4, 5)), currentPageNumber = 1, nextBooks = emptyList())
             advanceUntilIdle()
@@ -333,6 +337,114 @@ class PrefetchControllerImplTest {
             assertTrue("全fetchがIMAGE mediaProfile", fetcher.mediaProfiles.all { it == BookMediaProfile.IMAGE })
         }
 
+    @Test
+    fun readingForward_keepsFetchingRest_withoutReplanning() =
+        runTest {
+            val fetcher = FakePageFetcher()
+            val store = FakePrefetchStore()
+            val ctrl = controller(this, fetcher, store, parallelism = 1)
+            ctrl.pause()
+            ctrl.start(server(), book("b1", (1..50).toList()), 1, listOf(NextBook("b2", 2)))
+            val plannedLists = store.listByBookCalls
+
+            (2..40).forEach(ctrl::onPageChanged)
+            assertEquals("ページ送りでは索引を読み直さない", plannedLists, store.listByBookCalls)
+            assertEquals(PrefetchState.Running(remaining = 13, total = 13), ctrl.state.value)
+
+            ctrl.resume()
+            advanceUntilIdle()
+            val expected = (40..50).map { "b1" to it } + listOf("b2" to 1, "b2" to 2)
+            assertEquals("現在位置から最後まで順に取得する", expected, fetcher.calls)
+            ctrl.stop()
+        }
+
+    @Test
+    fun jumpBack_fetchesSkippedPages() =
+        runTest {
+            val fetcher = FakePageFetcher()
+            val store = FakePrefetchStore()
+            val ctrl = controller(this, fetcher, store, parallelism = 1)
+            ctrl.start(server(), book("b1", (1..6).toList()), currentPageNumber = 5, nextBooks = emptyList())
+            advanceUntilIdle()
+
+            ctrl.onPageChanged(2)
+            advanceUntilIdle()
+            ctrl.stop()
+
+            assertEquals(listOf(5, 6, 2, 3, 4), fetcher.calls.map { it.second })
+        }
+
+    @Test
+    fun mixedFormatNextBook_isFetchedInItsOwnFormat() =
+        runTest {
+            val fetcher = FakePageFetcher()
+            val store = FakePrefetchStore()
+            val ctrl = controller(this, fetcher, store, parallelism = 1)
+            val next = listOf(NextBook("pdf", 1, BookMediaProfile.PDF))
+
+            ctrl.start(server(), book("b1", listOf(1)), currentPageNumber = 1, nextBooks = next)
+            advanceUntilIdle()
+            ctrl.stop()
+
+            assertEquals(listOf(BookMediaProfile.IMAGE, BookMediaProfile.PDF), fetcher.mediaProfiles)
+            assertTrue(store.isCached("s1", "pdf", 1, PrefetchStore.VARIANT_JPEG))
+        }
+
+    @Test
+    fun expiredPages_areEvictedBeforePlanning_andFetchedAgain() =
+        runTest {
+            val fetcher = FakePageFetcher()
+            val store = FakePrefetchStore()
+            store.putEntry("s1", "b1", 2, sizeBytes = 1, fetchedAt = 0, lastAccessedAt = 0)
+            val evictor = PrefetchEvictorImpl(store, flowOf(PrefetchEvictionConfig()))
+            val ctrl = controller(this, fetcher, store, parallelism = 1, evictor = evictor)
+
+            ctrl.start(server(), book("b1", listOf(1, 2)), currentPageNumber = 1, nextBooks = emptyList())
+            advanceUntilIdle()
+            ctrl.stop()
+
+            assertEquals(listOf(1, 2), fetcher.calls.map { it.second })
+        }
+
+    @Test
+    fun disablingPrefetch_stopsRunningSession_andPreventsRestart() =
+        runTest {
+            val fetcher = FakePageFetcher().apply { delayMillis = 100 }
+            val store = FakePrefetchStore()
+            val enabled = MutableStateFlow(true)
+            val ctrl = controller(this, fetcher, store, parallelism = 1, enabled = enabled)
+            ctrl.start(server(), book("b1", (1..9).toList()), currentPageNumber = 1, nextBooks = emptyList())
+            testScheduler.advanceTimeBy(150)
+
+            enabled.value = false
+            advanceUntilIdle()
+            assertEquals(PrefetchState.Idle, ctrl.state.value)
+            val fetched = fetcher.calls.size
+            assertTrue(fetched in 1..2)
+
+            ctrl.start(server(), book("b1", (1..9).toList()), currentPageNumber = 1, nextBooks = emptyList())
+            advanceUntilIdle()
+            assertEquals("OFFの間はstartしても取得しない", fetched, fetcher.calls.size)
+        }
+
+    @Test
+    fun stopFor_onlyStopsMatchingServer_andWaitsForWorkers() =
+        runTest {
+            val fetcher = FakePageFetcher().apply { gate = CompletableDeferred() }
+            val store = FakePrefetchStore()
+            val ctrl = controller(this, fetcher, store, parallelism = 2)
+            ctrl.start(server(), book("b1", (1..4).toList()), currentPageNumber = 1, nextBooks = emptyList())
+            testScheduler.runCurrent()
+
+            ctrl.stopFor("other")
+            assertEquals("b1", ctrl.boundBookId)
+
+            ctrl.stopFor("s1")
+            fetcher.releaseGate()
+            advanceUntilIdle()
+            assertTrue("停止後に書き込まない", store.listAll().isEmpty())
+        }
+
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     @Suppress("LongParameterList") // テストDSL・EPUB分岐のFake注入を一括指定
     private fun controller(
@@ -342,7 +454,7 @@ class PrefetchControllerImplTest {
         parallelism: Int,
         backoff: BackoffConfig = BackoffConfig(baseMillis = 100, maxAttempts = 5),
         evictor: PrefetchEvictor = NoOpPrefetchEvictor,
-        evictionConfig: PrefetchEvictionConfig = PrefetchEvictionConfig(),
+        enabled: Flow<Boolean> = flowOf(true),
         epubRepository: EpubRepository? = null,
         resourceFetcher: ResourceFetcher? = null,
     ): PrefetchControllerImpl {
@@ -353,7 +465,7 @@ class PrefetchControllerImplTest {
             pageFetcher = fetcher,
             store = store,
             evictor = evictor,
-            evictionConfigFlow = flowOf(evictionConfig),
+            enabledFlow = enabled,
             parallelismFlow = flowOf(parallelism),
             backoff = backoff,
             dispatcher = dispatcher,
@@ -474,9 +586,9 @@ class FakeResourceFetcher : ResourceFetcher {
         server: Server,
         bookId: String,
         resourcePath: String,
-    ): KomgaResult<ByteArray> {
+    ): KomgaResult<okio.Source> {
         calls += bookId to resourcePath
-        return result(bookId, resourcePath)
+        return result(bookId, resourcePath).asSource()
     }
 }
 

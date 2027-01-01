@@ -5,7 +5,9 @@ import dev.komrd.core.common.error.KomgaError
 import dev.komrd.core.common.result.KomgaResult
 import dev.komrd.core.data.reader.ReaderRepository
 import dev.komrd.core.data.server.ServerRepository
+import dev.komrd.core.datastore.PrefetchSettingsStore
 import dev.komrd.core.model.BookDetail
+import dev.komrd.core.model.BookPage
 import dev.komrd.core.model.ConnectionResult
 import dev.komrd.core.model.Server
 import dev.komrd.core.prefetch.PrefetchContext
@@ -13,6 +15,8 @@ import dev.komrd.core.prefetch.PrefetchContextStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flowOf
 import java.security.cert.X509Certificate
 
 /**
@@ -72,6 +76,10 @@ class FakeServerRepository(
         newFingerprint: String,
     ): Boolean = false
 
+    override fun hasPinnedCertificate(serverId: String): Boolean = false
+
+    override suspend fun unpinCertificate(serverId: String) = Unit
+
     override fun certificateInfoOf(error: KomgaError): CertificateInfo? = null
 }
 
@@ -85,6 +93,35 @@ class FakeReaderRepository(
         server: Server,
         bookId: String,
     ): KomgaResult<BookDetail> = result
+
+    override fun resolveDimensions(
+        server: Server,
+        book: BookDetail,
+        fromIndex: Int,
+    ): Flow<List<BookPage>> = emptyFlow()
+}
+
+class FakePrefetchSettingsStore(
+    enabled: Boolean = true,
+) : PrefetchSettingsStore {
+    override val enabled: Flow<Boolean> = flowOf(enabled)
+    override val nextBooks: Flow<Int> = flowOf(1)
+    override val parallelism: Flow<Int> = flowOf(2)
+    override val retentionDays: Flow<Int> = flowOf(3)
+    override val maxBytes: Flow<Long> = flowOf(100L)
+    override val allowOnMobile: Flow<Boolean> = flowOf(true)
+
+    override suspend fun setEnabled(enabled: Boolean) = Unit
+
+    override suspend fun setNextBooks(count: Int) = Unit
+
+    override suspend fun setParallelism(count: Int) = Unit
+
+    override suspend fun setRetentionDays(days: Int) = Unit
+
+    override suspend fun setMaxBytes(bytes: Long) = Unit
+
+    override suspend fun setAllowOnMobile(allow: Boolean) = Unit
 }
 
 /**

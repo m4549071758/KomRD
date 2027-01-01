@@ -12,6 +12,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import okio.buffer
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -55,7 +56,8 @@ class KomgaPageFetcherTest {
             val result = fetcher.fetch(server(), "b1", 3)
 
             assertTrue(result is KomgaResult.Success)
-            assertArrayEquals(PAGE_BYTES.toByteArray(), (result as KomgaResult.Success).value)
+            val body = (result as KomgaResult.Success).value.buffer().use { it.readByteArray() }
+            assertArrayEquals(PAGE_BYTES.toByteArray(), body)
             val recorded = ws.takeRequest()
             assertEquals("GET", recorded.method)
             assertEquals("/api/v1/books/b1/pages/3", recorded.target)

@@ -50,19 +50,28 @@ class PrefetchNotifier
                 },
             )
 
-        /** JobService の startForeground 用 [Notification]。 */
-        fun buildNotification(state: PrefetchState.Running): Notification {
-            val text = context.getString(R.string.prefetch_notif_progress, state.remaining, state.total)
-            val done = (state.total - state.remaining).coerceAtLeast(0)
-            return NotificationCompat
-                .Builder(context, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_prefetch_notif)
-                .setContentTitle(context.getString(R.string.prefetch_notif_title))
-                .setContentText(text)
-                .setOngoing(true)
-                .setOnlyAlertOnce(true)
-                .setProgress(state.total.coerceAtLeast(1), done, false)
-                .build()
+        /** 進捗通知。対象件数がまだ分からない間は不定の進捗を表示する。 */
+        fun buildNotification(state: PrefetchState): Notification {
+            val builder =
+                NotificationCompat
+                    .Builder(context, CHANNEL_ID)
+                    .setSmallIcon(R.drawable.ic_prefetch_notif)
+                    .setContentTitle(context.getString(R.string.prefetch_notif_title))
+                    .setOngoing(true)
+                    .setOnlyAlertOnce(true)
+            when (state) {
+                PrefetchState.Idle -> builder.setProgress(0, 0, true)
+                is PrefetchState.Running ->
+                    builder
+                        .setContentText(
+                            context.getString(R.string.prefetch_notif_progress, state.remaining, state.total),
+                        ).setProgress(
+                            state.total.coerceAtLeast(1),
+                            (state.total - state.remaining).coerceAtLeast(0),
+                            false,
+                        )
+            }
+            return builder.build()
         }
 
         /** 進捗更新（Running中の逐一更新）。 */

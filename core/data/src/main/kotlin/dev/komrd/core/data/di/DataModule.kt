@@ -6,7 +6,11 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import dev.komrd.core.cache.DisplayCacheTrimmer
 import dev.komrd.core.cache.PrefetchStore
+import dev.komrd.core.cache.ResourceCache
+import dev.komrd.core.cache.ServerPrefetchStopper
+import dev.komrd.core.cache.ThumbnailStore
 import dev.komrd.core.data.bookmark.BookmarkRepository
 import dev.komrd.core.data.bookmark.BookmarkRepositoryImpl
 import dev.komrd.core.data.epub.EpubRepository
@@ -63,6 +67,7 @@ import javax.inject.Singleton
 object DataModule {
     @Provides
     @Singleton
+    @Suppress("LongParameterList") // DI提供関数のため閾値超は許容（DIコンテナが呼ぶのみ）
     fun provideServerRepository(
         serversDao: ServersDao,
         cipher: SecretCipher,
@@ -70,6 +75,8 @@ object DataModule {
         trustStore: ServerTrustStore,
         imageLoaders: KomgaImageLoaders,
         prefetchStore: PrefetchStore,
+        thumbnailStore: ThumbnailStore,
+        prefetchStopper: ServerPrefetchStopper,
     ): ServerRepository =
         ServerRepositoryImpl(
             serversDao = serversDao,
@@ -77,8 +84,10 @@ object DataModule {
             clientFactory = clientFactory,
             trustStore = trustStore,
             invalidateImageLoaders = imageLoaders::invalidate,
+            stopPrefetch = prefetchStopper::stopFor,
             purgeCachedPages = { serverId ->
                 withContext(Dispatchers.IO) { prefetchStore.deleteByServer(serverId) }
+                thumbnailStore.deleteByServer(serverId)
             },
         )
 
@@ -151,7 +160,10 @@ object DataModule {
 
     @Provides
     @Singleton
-    fun providePageDimensionResolver(): PageDimensionResolver = BitmapFactoryPageDimensionResolver()
+    fun providePageDimensionResolver(
+        cache: ResourceCache,
+        trimmer: DisplayCacheTrimmer,
+    ): PageDimensionResolver = BitmapFactoryPageDimensionResolver(cache, trimmer)
 
     @Provides
     @Singleton

@@ -34,17 +34,7 @@ class NextBookResolverTest {
     @Test
     fun resolve_series_nextBookExists_returnsNextByNumberSort() =
         runTest {
-            server.enqueueJson(
-                bookPageJson(
-                    last = true,
-                    books =
-                        listOf(
-                            bookJson("book-1", pagesCount = 3),
-                            bookJson("book-2", pagesCount = 5),
-                            bookJson("book-3", pagesCount = 7),
-                        ),
-                ),
-            )
+            server.enqueueJson(bookJson("book-2", pagesCount = 5))
 
             val result = resolver().resolve(server(), "book-1", ReadingContext.Series("series-1"), count = 1)
 
@@ -52,18 +42,15 @@ class NextBookResolverTest {
             val next = (result as KomgaResult.Success).value.singleOrNull()
             assertEquals("book-2", next?.bookId)
             assertEquals(5, next?.pagesCount)
-            // Series内Book一覧はnumberSort昇順で取得(POST /api/v1/books/list)。
-            assertEquals("/api/v1/books/list", server.takeRequest().url.encodedPath)
+            assertEquals("/api/v1/books/book-1/next", server.takeRequest().url.encodedPath)
         }
 
     @Test
     fun resolve_multipleBooks_returnsFollowingBooksInOrder_upToAvailable() =
         runTest {
-            val page =
-                bookPageJson(last = true, books = (1..4).map { bookJson("book-$it", pagesCount = it) })
             val context = ReadingContext.Series("series-1")
-            server.enqueueJson(page)
-            server.enqueueJson(page)
+            listOf("book-2", "book-3", "book-4").forEach { server.enqueueJson(bookJson(it, pagesCount = 9)) }
+            server.enqueueNotFound()
 
             val two = resolver().resolve(server(), "book-1", context, count = 2) as KomgaResult.Success
             val rest = resolver().resolve(server(), "book-3", context, count = 3) as KomgaResult.Success
@@ -75,12 +62,7 @@ class NextBookResolverTest {
     @Test
     fun resolve_series_currentIsLast_returnsNull() =
         runTest {
-            server.enqueueJson(
-                bookPageJson(
-                    last = true,
-                    books = listOf(bookJson("book-1", pagesCount = 3), bookJson("book-2", pagesCount = 5)),
-                ),
-            )
+            server.enqueueNotFound()
 
             val result = resolver().resolve(server(), "book-2", ReadingContext.Series("series-1"), count = 1)
 
@@ -91,9 +73,7 @@ class NextBookResolverTest {
     @Test
     fun resolve_series_currentNotInList_returnsNull() =
         runTest {
-            server.enqueueJson(
-                bookPageJson(last = true, books = listOf(bookJson("book-1", pagesCount = 3))),
-            )
+            server.enqueueNotFound()
 
             val result = resolver().resolve(server(), "book-9", ReadingContext.Series("series-1"), count = 1)
 
@@ -104,13 +84,7 @@ class NextBookResolverTest {
     @Test
     fun resolve_series_pagesCountMissing_fallsBackToGetBook() =
         runTest {
-            // 一覧の次Book(book-2)にpagesCount無し → getBookでフォールバック。
-            server.enqueueJson(
-                bookPageJson(
-                    last = true,
-                    books = listOf(bookJson("book-1", pagesCount = 3), bookJson("book-2", pagesCount = null)),
-                ),
-            )
+            server.enqueueJson(bookJson("book-2", pagesCount = null))
             server.enqueueJson("""{"id":"book-2","name":"Book Two","media":{"pagesCount":4}}""")
 
             val result = resolver().resolve(server(), "book-1", ReadingContext.Series("series-1"), count = 1)
@@ -126,9 +100,7 @@ class NextBookResolverTest {
     @Test
     fun resolve_readList_nextBookExists_returnsNextInReadListOrder() =
         runTest {
-            server.enqueueJson(
-                "[${bookJson("book-a", pagesCount = 2)},${bookJson("book-b", pagesCount = 6)}]",
-            )
+            server.enqueueJson(bookJson("book-b", pagesCount = 6))
 
             val result = resolver().resolve(server(), "book-a", ReadingContext.ReadList("rl-1"), count = 1)
 
@@ -136,13 +108,13 @@ class NextBookResolverTest {
             val next = (result as KomgaResult.Success).value.singleOrNull()
             assertEquals("book-b", next?.bookId)
             assertEquals(6, next?.pagesCount)
-            assertEquals("/api/v1/readlists/rl-1/books", server.takeRequest().url.encodedPath)
+            assertEquals("/api/v1/readlists/rl-1/books/book-a/next", server.takeRequest().url.encodedPath)
         }
 
     @Test
     fun resolve_readList_currentIsLast_returnsNull() =
         runTest {
-            server.enqueueJson("[${bookJson("book-a", pagesCount = 2)}]")
+            server.enqueueNotFound()
 
             val result = resolver().resolve(server(), "book-a", ReadingContext.ReadList("rl-1"), count = 1)
 
@@ -186,20 +158,7 @@ class NextBookResolverTest {
         )
     }
 
-    private fun bookPageJson(
-        last: Boolean,
-        books: List<String>,
-    ): String =
-        """
-        {
-          "content": [${books.joinToString(",")}],
-          "number": 0,
-          "size": 100,
-          "totalElements": ${books.size},
-          "totalPages": 1,
-          "last": $last
-        }
-        """.trimIndent()
+    private fun MockWebServer.enqueueNotFound() = enqueue(MockResponse.Builder().code(404).build())
 
     private fun bookJson(
         id: String,

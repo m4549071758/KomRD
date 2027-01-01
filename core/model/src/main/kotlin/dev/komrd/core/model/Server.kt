@@ -27,3 +27,15 @@ sealed interface AuthMethod {
         override fun toString(): String = "Basic(username=$username, password=••••)"
     }
 }
+
+/** 通信クライアントを共有できるか。表示名の違いは無視する。 */
+fun Server.connectsLike(other: Server): Boolean = baseUrl == other.baseUrl && auth == other.auth
+
+/** 同じ接続先の同じ利用者か。Basic認証のパスワード変更は同じ利用者とみなす。 */
+fun Server.hasSameAccountAs(other: Server): Boolean {
+    val mine = auth
+    val theirs = other.auth
+    val sameUser =
+        if (mine is AuthMethod.Basic && theirs is AuthMethod.Basic) mine.username == theirs.username else mine == theirs
+    return sameUser && baseUrl == other.baseUrl
+}

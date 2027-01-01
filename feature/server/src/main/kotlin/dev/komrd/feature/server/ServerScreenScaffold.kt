@@ -47,6 +47,8 @@ fun ServerScreenScaffold(
     onDelete: (String) -> Unit,
     onSelectActive: (String) -> Unit,
     onVerifyConnection: (Server) -> Unit,
+    isCertificatePinned: (String) -> Boolean,
+    onUnpinCertificate: (String) -> Unit,
     onOpenSettings: (Server) -> Unit,
     onDismissConnectionTest: () -> Unit,
     onConfirmPin: () -> Unit,
@@ -129,6 +131,8 @@ fun ServerScreenScaffold(
                         onEdit = { onEdit(row.server) },
                         onDelete = { onDelete(row.server.id) },
                         onSetActive = { onSelectActive(row.server.id) },
+                        isCertificatePinned = { isCertificatePinned(row.server.id) },
+                        onUnpinCertificate = { onUnpinCertificate(row.server.id) },
                         onOpenSettings = { onOpenSettings(row.server) },
                     )
                 }
@@ -152,9 +156,12 @@ fun ServerScreenScaffold(
     }
 }
 
+@Suppress("LongParameterList") // 行ごとの操作のコールバック集約。
 @Composable
 private fun ServerRowItem(
     row: ServerRow,
+    isCertificatePinned: () -> Boolean,
+    onUnpinCertificate: () -> Unit,
     onVerify: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
@@ -197,6 +204,12 @@ private fun ServerRowItem(
                     menuOpen = false
                     onOpenSettings()
                 })
+                if (isCertificatePinned()) {
+                    DropdownMenuItem(text = { Text(stringResource(R.string.server_unpin_menu_item)) }, onClick = {
+                        menuOpen = false
+                        onUnpinCertificate()
+                    })
+                }
                 DropdownMenuItem(text = { Text(stringResource(R.string.server_delete_menu_item)) }, onClick = {
                     menuOpen = false
                     onDelete()

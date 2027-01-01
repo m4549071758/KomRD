@@ -1,9 +1,10 @@
 package dev.komrd.core.prefetch.background
 
+import android.app.Notification
 import android.app.job.JobParameters
 import android.app.job.JobService
-import android.content.pm.ServiceInfo
 import android.os.Build
+import androidx.annotation.RequiresApi
 import androidx.annotation.VisibleForTesting
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
@@ -19,6 +20,8 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
+/** API34以降で、ユーザー開始のデータ転送ジョブとして先読みの完了を待つ。 */
+@RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
 open class PrefetchJobService : JobService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -40,7 +43,20 @@ open class PrefetchJobService : JobService() {
     private fun entryPoint(): PrefetchJobEntryPoint =
         EntryPointAccessors.fromApplication(applicationContext, PrefetchJobEntryPoint::class.java)
 
+    @VisibleForTesting
+    protected open fun showNotification(
+        params: JobParameters,
+        notification: Notification,
+    ) = setNotification(
+        params,
+        PrefetchNotifier.NOTIFICATION_ID,
+        notification,
+        JOB_END_NOTIFICATION_POLICY_REMOVE,
+    )
+
     override fun onStartJob(params: JobParameters): Boolean {
+        // 開始直後に通知を渡さないとシステムに止められる。文脈の復元は通信を伴うため待たない。
+        showNotification(params, notifier.buildNotification(controller.state.value))
         // true: 非同期で継続し、完了時にjobFinishedを呼ぶ。
         serviceScope.launch {
             if (controller.state.value is PrefetchState.Idle) {
@@ -53,18 +69,6 @@ open class PrefetchJobService : JobService() {
             if (initial is PrefetchState.Idle) {
                 jobFinished(params, false)
                 return@launch
-            }
-
-            val notification = notifier.buildNotification(initial as PrefetchState.Running)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                startForeground(
-                    PrefetchNotifier.NOTIFICATION_ID,
-                    notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
-                )
-            } else {
-                @Suppress("DEPRECATION")
-                startForeground(PrefetchNotifier.NOTIFICATION_ID, notification)
             }
 
             // Running中の進捗を通知へ反映しつつ、Idleになるまで待機。Idle到達でprogressJobをcancelし
@@ -87,10 +91,10 @@ open class PrefetchJobService : JobService() {
     }
 
     override fun onStopJob(params: JobParameters): Boolean {
-        // 前面復帰時のキャンセル等。再スケジュールしない（false）。Coordinatorが背面時に再scheduleする。
         serviceScope.cancel()
         notifier.cancel()
-        return false
+        // 回線断などシステム都合の停止は後で再開する。アプリ自身のキャンセルなら戻り値は無視される。
+        return true
     }
 
     override fun onDestroy() {

@@ -25,6 +25,7 @@ fun HomeRoute(
     val read = viewModel.readPaging.collectAsLazyPagingItems()
     // 読書から戻ったときに「続きを読む」へ反映する。初回は読込中なので二重取得にならない。
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        viewModel.onResume()
         listOf(inProgress, read)
             .filter { it.loadState.refresh !is LoadState.Loading }
             .forEach { it.refresh() }

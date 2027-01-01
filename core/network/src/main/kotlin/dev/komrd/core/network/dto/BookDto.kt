@@ -19,6 +19,8 @@ data class BookDto(
 data class BookReadProgressDto(
     val page: Int,
     val completed: Boolean,
+    /** サーバが最後に記録した読書日時(ISO 8601)。 */
+    val readDate: String? = null,
 )
 
 @Serializable

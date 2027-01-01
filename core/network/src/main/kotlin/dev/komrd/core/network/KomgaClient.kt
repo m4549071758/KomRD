@@ -1,5 +1,6 @@
 package dev.komrd.core.network
 
+import dev.komrd.core.common.error.KomgaError
 import dev.komrd.core.common.result.KomgaResult
 import dev.komrd.core.model.ConnectionResult
 import dev.komrd.core.model.ReadStatusFilter
@@ -159,15 +160,20 @@ class KomgaClient(
             api.getSeries(seriesId)
         }
 
-    suspend fun listReadListBooks(readListId: String): KomgaResult<List<BookDto>> =
-        safeKomgaCall {
-            api.listReadListBooks(readListId)
-        }
+    /** 読む順で次のBook。[readListId]がnullならSeries内で探す。末尾ならnull。 */
+    suspend fun getNextBook(
+        bookId: String,
+        readListId: String?,
+    ): KomgaResult<BookDto?> {
+        val result =
+            safeKomgaCall {
+                if (readListId == null) api.getNextBook(bookId) else api.getNextBookInReadList(readListId, bookId)
+            }
+        val isEnd = ((result as? KomgaResult.Failure)?.error as? KomgaError.Http)?.statusCode == HTTP_NOT_FOUND
+        return if (isEnd) KomgaResult.Success(null) else result
+    }
 
-    /**
-     * `GET /api/v1/readlists/{id}/books` の Paging 対応版（M5 で ReadList 詳細画面の Pager に使用）。
-     * 既存 [listReadListBooks] は全件 List を返す（Prefetch用）ため、UI 用途ではこちらを使う。
-     */
+    /** `GET /api/v1/readlists/{id}/books`: Read List内のBookをページ単位で取得する。 */
     suspend fun listReadListBooksPaged(
         readListId: String,
         page: Int = 0,
@@ -243,7 +249,7 @@ class KomgaClient(
 
     suspend fun verifyConnection(): KomgaResult<ConnectionResult> =
         safeKomgaCall {
-            ConnectionResult.Authenticated(userId = api.whoami().id)
+            ConnectionResult.Authenticated(userId = api.getCurrentUser().id)
         }
 
     suspend fun getSettings(): KomgaResult<SettingsDto> =

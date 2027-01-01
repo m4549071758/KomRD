@@ -58,7 +58,7 @@ fun ServerFormScreen(
                 onValueChange = onNameChange,
                 label = { Text(stringResource(R.string.server_form_label_name)) },
                 isError = form.nameError != null,
-                supportingText = form.nameError?.let { { Text(it) } },
+                supportingText = form.nameError?.let { { Text(stringResource(it)) } },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
             )
@@ -67,7 +67,9 @@ fun ServerFormScreen(
                 onValueChange = onUrlChange,
                 label = { Text(stringResource(R.string.server_form_label_base_url)) },
                 isError = form.urlError != null,
-                supportingText = form.urlError?.let { { Text(it) } },
+                supportingText =
+                    (form.urlError ?: R.string.server_form_cleartext_warning.takeIf { form.isCleartext })
+                        ?.let { { Text(stringResource(it)) } },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
@@ -115,7 +117,7 @@ fun ServerFormScreen(
             }
         }
         form.saveError?.let { error ->
-            Text(text = error, color = KomrdTheme.colors.error)
+            Text(text = stringResource(error), color = KomrdTheme.colors.error)
         }
         Row(
             modifier = Modifier.fillMaxWidth(),

@@ -27,10 +27,12 @@ import dev.komrd.core.model.SeriesSort
 import dev.komrd.core.model.Server
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
@@ -72,6 +74,7 @@ class LibraryViewModelTest {
                                 ),
                             collectionRepository = FakeCollectionRepository(emptyMap()),
                             readListRepository = FakeReadListRepository(emptyMap()),
+                            activeServerStore = FakeActiveServerStore(null),
                         ),
                     libraryRepository =
                         FakeLibraryRepository(
@@ -114,6 +117,7 @@ class LibraryViewModelTest {
                                 ),
                             collectionRepository = FakeCollectionRepository(emptyMap()),
                             readListRepository = FakeReadListRepository(emptyMap()),
+                            activeServerStore = FakeActiveServerStore(null),
                         ),
                     libraryRepository =
                         FakeLibraryRepository(
@@ -149,6 +153,7 @@ class LibraryViewModelTest {
                             libraryRepository = FakeLibraryRepository(emptyMap()),
                             collectionRepository = FakeCollectionRepository(emptyMap()),
                             readListRepository = FakeReadListRepository(emptyMap()),
+                            activeServerStore = FakeActiveServerStore(null),
                         ),
                     libraryRepository = FakeLibraryRepository(emptyMap()),
                     activeServerStore = FakeActiveServerStore(initial = null),
@@ -181,6 +186,7 @@ class LibraryViewModelTest {
                                 ),
                             collectionRepository = FakeCollectionRepository(emptyMap()),
                             readListRepository = FakeReadListRepository(emptyMap()),
+                            activeServerStore = FakeActiveServerStore(null),
                         ),
                     libraryRepository =
                         FakeLibraryRepository(
@@ -202,6 +208,7 @@ class LibraryViewModelTest {
             }
         }
 
+    @Suppress("LongMethod")
     @Test
     fun uiState_exposesCollectionsAndReadLists_inServerGroups() =
         runTest(testDispatcher) {
@@ -218,6 +225,7 @@ class LibraryViewModelTest {
                                 ),
                             collectionRepository = FakeCollectionRepository(collections),
                             readListRepository = FakeReadListRepository(readLists),
+                            activeServerStore = FakeActiveServerStore(null),
                         ),
                     libraryRepository =
                         FakeLibraryRepository(
@@ -271,7 +279,7 @@ class LibraryViewModelTest {
             val filterStore =
                 FakeLibraryFilterStore(
                     filtersByLibrary =
-                        mapOf("lib-a" to LibraryFilters(SeriesSort.DATE_ADDED_DESC, ReadStatusFilter.READ)),
+                        mapOf("s1/lib-a" to LibraryFilters(SeriesSort.DATE_ADDED_DESC, ReadStatusFilter.READ)),
                 )
             val viewModel =
                 LibraryViewModel(
@@ -284,6 +292,7 @@ class LibraryViewModelTest {
                                 ),
                             collectionRepository = FakeCollectionRepository(emptyMap()),
                             readListRepository = FakeReadListRepository(emptyMap()),
+                            activeServerStore = FakeActiveServerStore(null),
                         ),
                     libraryRepository =
                         FakeLibraryRepository(
@@ -303,6 +312,147 @@ class LibraryViewModelTest {
                 cancelAndIgnoreRemainingEvents()
             }
         }
+
+    @Test
+    fun retryAfterFailure_opensRequestedLibrary_notFirst() =
+        runTest(testDispatcher) {
+            val repository = twoLibraries(errors = mapOf("s1" to KomgaError.Network("net")))
+            val viewModel = viewModel(repository, SavedStateHandle(mapOf("serverId" to "s1", "libraryId" to "lib-b")))
+            advanceUntilIdle()
+            assertTrue(viewModel.uiState.value.selectedServerError is KomgaError.Network)
+
+            repository.errorByServer = emptyMap()
+            viewModel.onRetry()
+            advanceUntilIdle()
+
+            assertEquals(
+                "lib-b",
+                viewModel.uiState.value.selectedLibrary
+                    ?.id,
+            )
+            assertEquals(null, viewModel.uiState.value.selectedServerError)
+        }
+
+    @Test
+    fun retrySuccess_isKept_whenActiveServerChangesLater() =
+        runTest(testDispatcher) {
+            val repository = twoLibraries(errors = mapOf("s1" to KomgaError.Network("net")))
+            val active = FakeActiveServerStore("s1")
+            val viewModel = viewModel(repository, SavedStateHandle(), active)
+            advanceUntilIdle()
+            repository.errorByServer = emptyMap()
+            viewModel.onResume()
+            advanceUntilIdle()
+
+            active.setActive("s2")
+            advanceUntilIdle()
+
+            assertTrue(
+                viewModel.uiState.value.serverGroups
+                    .all { it.error == null },
+            )
+            assertEquals(
+                "lib-a",
+                viewModel.uiState.value.selectedLibrary
+                    ?.id,
+            )
+        }
+
+    @Test
+    fun userSelection_survivesProcessRecreation() =
+        runTest(testDispatcher) {
+            val handle = SavedStateHandle(mapOf("serverId" to "s1", "libraryId" to "lib-a"))
+            val first = viewModel(twoLibraries(), handle)
+            advanceUntilIdle()
+            first.onSelectLibrary("s1", "lib-b")
+            advanceUntilIdle()
+
+            val recreated = viewModel(twoLibraries(), handle)
+            advanceUntilIdle()
+
+            assertEquals(
+                "lib-b",
+                recreated.uiState.value.selectedLibrary
+                    ?.id,
+            )
+        }
+
+    @Test
+    fun slowServer_doesNotDelayRequestedServer_norStealSelection() =
+        runTest(testDispatcher) {
+            val repository = twoLibraries(delays = mapOf("s1" to 30_000L, "s2" to 10L))
+            val viewModel = viewModel(repository, SavedStateHandle(mapOf("serverId" to "s2", "libraryId" to "lib-c")))
+
+            testScheduler.advanceTimeBy(100)
+            assertEquals(
+                "lib-c",
+                viewModel.uiState.value.selectedLibrary
+                    ?.id,
+            )
+            assertTrue(!viewModel.uiState.value.loading)
+
+            advanceUntilIdle()
+            assertEquals(
+                "lib-c",
+                viewModel.uiState.value.selectedLibrary
+                    ?.id,
+            )
+            assertEquals(
+                listOf(2, 1),
+                viewModel.uiState.value.serverGroups
+                    .map { it.libraries.size },
+            )
+        }
+
+    @Test
+    fun requestedServerStillLoading_isNotReplacedByFasterServer() =
+        runTest(testDispatcher) {
+            val repository = twoLibraries(delays = mapOf("s1" to 10L, "s2" to 1_000L))
+            val viewModel = viewModel(repository, SavedStateHandle(mapOf("serverId" to "s2", "libraryId" to "lib-c")))
+
+            testScheduler.advanceTimeBy(100)
+            assertTrue(viewModel.uiState.value.loading)
+
+            advanceUntilIdle()
+            assertEquals(
+                "lib-c",
+                viewModel.uiState.value.selectedLibrary
+                    ?.id,
+            )
+        }
+
+    private fun twoLibraries(
+        errors: Map<String, KomgaError> = emptyMap(),
+        delays: Map<String, Long> = emptyMap(),
+    ) = FakeLibraryRepository(
+        librariesByServer =
+            mapOf(
+                "s1" to listOf(library("s1", "lib-a"), library("s1", "lib-b")),
+                "s2" to listOf(library("s2", "lib-c")),
+            ),
+        errorByServer = errors,
+        delayByServer = delays,
+    )
+
+    private fun viewModel(
+        repository: FakeLibraryRepository,
+        handle: SavedStateHandle,
+        active: FakeActiveServerStore = FakeActiveServerStore(null),
+    ) = LibraryViewModel(
+        getServerLibraryGroups =
+            GetServerLibraryGroupsUseCase(
+                serverRepository = FakeServerRepository(listOf(server("s1"), server("s2"))),
+                libraryRepository = repository,
+                collectionRepository = FakeCollectionRepository(emptyMap()),
+                readListRepository = FakeReadListRepository(emptyMap()),
+                activeServerStore = active,
+            ),
+        libraryRepository = repository,
+        activeServerStore = active,
+        libraryFilterStore = FakeLibraryFilterStore(),
+        imageLoaders = FakeImageLoaderProvider,
+        savedStateHandle = handle,
+    )
 
     private fun server(id: String) =
         Server(
@@ -376,6 +526,10 @@ private class FakeServerRepository(
         newFingerprint: String,
     ): Boolean = false
 
+    override fun hasPinnedCertificate(serverId: String): Boolean = false
+
+    override suspend fun unpinCertificate(serverId: String) = Unit
+
     override fun certificateInfoOf(error: KomgaError): CertificateInfo? = null
 }
 
@@ -401,9 +555,11 @@ private class FakeActiveServerStore(
 
 private class FakeLibraryRepository(
     private val librariesByServer: Map<String, List<Library>>,
-    private val errorByServer: Map<String, KomgaError> = emptyMap(),
+    var errorByServer: Map<String, KomgaError> = emptyMap(),
+    private val delayByServer: Map<String, Long> = emptyMap(),
 ) : LibraryRepository {
     override suspend fun libraries(server: Server): KomgaResult<List<Library>> {
+        delay(delayByServer[server.id] ?: 0L)
         errorByServer[server.id]?.let { return KomgaResult.Failure(it) }
         return KomgaResult.Success(librariesByServer[server.id].orEmpty())
     }
@@ -455,17 +611,22 @@ private class FakeReadListRepository(
 private class FakeLibraryFilterStore(
     private val filtersByLibrary: Map<String, LibraryFilters> = emptyMap(),
 ) : LibraryFilterStore {
-    override fun filters(libraryId: String): Flow<LibraryFilters> {
-        val filters = filtersByLibrary[libraryId] ?: LibraryFilters.DEFAULT
+    override fun filters(
+        serverId: String,
+        libraryId: String,
+    ): Flow<LibraryFilters> {
+        val filters = filtersByLibrary["$serverId/$libraryId"] ?: LibraryFilters.DEFAULT
         return flowOf(filters)
     }
 
     override suspend fun setSort(
+        serverId: String,
         libraryId: String,
         sort: SeriesSort,
     ): Unit = error("unused")
 
     override suspend fun setReadStatusFilter(
+        serverId: String,
         libraryId: String,
         filter: ReadStatusFilter,
     ): Unit = error("unused")

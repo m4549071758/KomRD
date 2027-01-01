@@ -10,4 +10,6 @@ data class Series(
     val libraryId: String?,
     val name: String,
     val thumbnailUrl: String,
+    /** 未読のブック数。サーバが返さない場合は0。 */
+    val unreadCount: Int = 0,
 )

@@ -1,7 +1,7 @@
 package dev.komrd.core.prefetch
 
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flowOf
 
 sealed interface NetworkDecision {
     /** 実行可。回線がWi-Fi/Other、または設定で許可されたモバイル。 */
@@ -67,10 +67,8 @@ interface NetworkPolicy {
 }
 
 /**
- * 「方針なし」を表す既定実装。何もemitしない（[PrefetchControllerImpl]の`pausedState`初期値=false=実行が維持される）。
- * [PrefetchControllerImpl]のデフォルト引数として用い、明示的な[pause][PrefetchController.pause]/
- * [resume][PrefetchController.resume]を上書きしない。policyを意識しない既存テストを維持するためのもの。
+ * 回線を問わず常に実行可とする既定実装。[PrefetchControllerImpl]のデフォルト引数として用いる。
  */
 object NoOpNetworkPolicy : NetworkPolicy {
-    override val decisions: Flow<NetworkDecision> = emptyFlow()
+    override val decisions: Flow<NetworkDecision> = flowOf(NetworkDecision.Run)
 }

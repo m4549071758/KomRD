@@ -80,7 +80,12 @@ class EpubProgressQueueDaoTest {
             dao.upsert(entry("s1", "b1", locatorJson = "a", updatedAt = 1L))
             dao.upsert(entry("s1", "b2", locatorJson = "b", updatedAt = 2L))
 
-            dao.delete("s1", "b1")
+            // 送信中に上書きされた行は消さない。
+            dao.delete("s1", "b1", locatorJson = "old", updatedAt = 1L)
+            dao.delete("s1", "b1", locatorJson = "a", updatedAt = 0L)
+            assertEquals("a", dao.find("s1", "b1")?.locatorJson)
+
+            dao.delete("s1", "b1", locatorJson = "a", updatedAt = 1L)
 
             assertNull(dao.find("s1", "b1"))
             assertEquals("b", dao.find("s1", "b2")?.locatorJson)

@@ -82,7 +82,12 @@ class ReadProgressQueueDaoTest {
             dao.upsert(entry("s1", "b1", page = 3, completed = false, updatedAt = 1L))
             dao.upsert(entry("s1", "b2", page = 4, completed = false, updatedAt = 2L))
 
-            dao.delete("s1", "b1")
+            // 送信中に上書きされた行は消さない。
+            dao.delete("s1", "b1", page = 2, completed = false, updatedAt = 1L)
+            dao.delete("s1", "b1", page = 3, completed = false, updatedAt = 0L)
+            assertEquals(3, dao.find("s1", "b1")?.page)
+
+            dao.delete("s1", "b1", page = 3, completed = false, updatedAt = 1L)
 
             assertNull(dao.find("s1", "b1"))
             assertEquals(4, dao.find("s1", "b2")?.page)

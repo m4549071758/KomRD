@@ -6,13 +6,16 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import dev.komrd.core.cache.DisplayCacheTrimmer
 import dev.komrd.core.cache.PrefetchStore
-import dev.komrd.core.cache.ResourceFetchLocks
+import dev.komrd.core.cache.ResourceCache
+import dev.komrd.core.cache.ServerPrefetchStopper
 import dev.komrd.core.data.epub.EpubRepository
 import dev.komrd.core.datastore.PrefetchSettingsStore
 import dev.komrd.core.network.KomgaClientFactory
 import dev.komrd.core.network.tls.ServerTrustStore
 import dev.komrd.core.prefetch.BackoffConfig
+import dev.komrd.core.prefetch.CacheMaintainer
 import dev.komrd.core.prefetch.ConnectivityManagerNetworkPolicy
 import dev.komrd.core.prefetch.DataStorePrefetchContextStore
 import dev.komrd.core.prefetch.KomgaPageFetcher
@@ -36,6 +39,7 @@ import javax.inject.Singleton
 
 @Module
 @InstallIn(SingletonComponent::class)
+@Suppress("TooManyFunctions")
 object PrefetchModule {
     @Provides
     @Singleton
@@ -95,26 +99,43 @@ object PrefetchModule {
         store: PrefetchStore,
         networkPolicy: NetworkPolicy,
         evictor: PrefetchEvictor,
-        evictionConfigFlow: Flow<PrefetchEvictionConfig>,
         settingsStore: PrefetchSettingsStore,
         backoff: BackoffConfig,
         @ApplicationScope dispatcher: CoroutineDispatcher,
         epubRepository: EpubRepository,
         resourceFetcher: ResourceFetcher,
-        fetchLocks: ResourceFetchLocks,
-    ): PrefetchController =
+        cache: ResourceCache,
+    ): PrefetchControllerImpl =
         PrefetchControllerImpl(
             scope = scope,
             pageFetcher = pageFetcher,
             store = store,
             networkPolicy = networkPolicy,
             evictor = evictor,
-            evictionConfigFlow = evictionConfigFlow,
+            enabledFlow = settingsStore.enabled,
             parallelismFlow = settingsStore.parallelism,
             backoff = backoff,
             dispatcher = dispatcher,
             epubRepository = epubRepository,
             resourceFetcher = resourceFetcher,
-            fetchLocks = fetchLocks,
+            cache = cache,
         )
+
+    @Provides
+    fun bindPrefetchController(impl: PrefetchControllerImpl): PrefetchController = impl
+
+    @Provides
+    fun bindServerPrefetchStopper(impl: PrefetchControllerImpl): ServerPrefetchStopper = impl
+
+    @Provides
+    @Singleton
+    fun provideCacheMaintainer(
+        @ApplicationScope scope: CoroutineScope,
+        controller: PrefetchController,
+        evictor: PrefetchEvictor,
+        configFlow: Flow<PrefetchEvictionConfig>,
+    ): CacheMaintainer = CacheMaintainer(scope, controller, evictor, configFlow)
+
+    @Provides
+    fun bindDisplayCacheTrimmer(impl: CacheMaintainer): DisplayCacheTrimmer = impl
 }

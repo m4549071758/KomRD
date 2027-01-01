@@ -4,8 +4,14 @@ import dev.komrd.core.cache.PrefetchEntry
 import dev.komrd.core.cache.PrefetchStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import javax.inject.Inject
 
+/**
+ * 表示中のBookと無関係なもの、表示中のBookの既読部分の順に、最後に使ったのが古いものから破棄する。
+ * 上限内なら合計の確認だけで終わり、索引は走査しない。
+ */
 class PrefetchEvictorImpl
     @Inject
     constructor(
@@ -13,77 +19,74 @@ class PrefetchEvictorImpl
         private val configFlow: Flow<PrefetchEvictionConfig>,
         private val clock: () -> Long = System::currentTimeMillis,
     ) : PrefetchEvictor {
-        override suspend fun evict(window: ProtectedWindow) {
-            val config = configFlow.first()
-            val now = clock()
-            val ageThreshold = now - config.retentionDays * PrefetchEvictionConfig.DAY_MS
-            val all = store.listAll()
-            var total = store.sumBytes()
+        private val mutex = Mutex()
 
-            // ① aging: fetchedAtがretentionDays超を削除(tier問わず)。LRU順で処理。
-            for (entry in all) {
-                if (entry.fetchedAt < ageThreshold && delete(entry)) {
-                    total -= entry.sizeBytes
-                }
+        override suspend fun evict(
+            window: ProtectedWindow,
+            expireOld: Boolean,
+        ): Boolean =
+            mutex.withLock {
+                val config = configFlow.first()
+                if (expireOld) expire(clock() - config.retentionDays * PrefetchEvictionConfig.DAY_MS)
+                trimTo(config.maxBytes, window)
             }
 
-            // ② 予算超破棄: Tier1→Tier2 をLRU順で削除。Tier3(Window内未読)は保護。
-            if (total <= config.maxBytes) return
-            for (entry in all) {
-                if (total <= config.maxBytes) break
-                val agedOut = entry.fetchedAt < ageThreshold // aging済みはskip
-                val protectedEntry = tierOf(entry, window) == TIER_PROTECTED
-                if (!agedOut && !protectedEntry && delete(entry)) total -= entry.sizeBytes
+        private suspend fun expire(threshold: Long) {
+            while (true) {
+                val expired = store.listExpired(threshold, BATCH_SIZE)
+                // 1件も消せないまま同じ候補を取り続けない。
+                if (expired.count { delete(it) } == 0) return
             }
-            // Tier1/2を削り尽くしても total>max → Window自体が予算超。Tier3保護で破棄せず、
-            // 呼出側(Controller)が予算内に収まった分だけprefetchし以降を打ち切る。
+        }
+
+        private suspend fun trimTo(
+            maxBytes: Long,
+            window: ProtectedWindow,
+        ): Boolean {
+            var excess = store.sumBytes() - maxBytes
+            if (excess <= 0) return false
+            val readingBooks = window.nextBookIds + window.currentBookId
+            while (excess > 0) {
+                val freed = free(store.listOutside(window.serverId, readingBooks, BATCH_SIZE), excess)
+                if (freed == 0L) break
+                excess -= freed
+            }
+            if (excess > 0) {
+                val alreadyRead =
+                    store.listByBook(window.serverId, window.currentBookId).filter { isAlreadyRead(it, window) }
+                excess -= free(alreadyRead, excess)
+            }
+            return excess > 0
+        }
+
+        /** [entries]を先頭から、[bytes]以上空くまで破棄する。空けたバイト数を返す。 */
+        private suspend fun free(
+            entries: List<PrefetchEntry>,
+            bytes: Long,
+        ): Long {
+            var freed = 0L
+            for (entry in entries) {
+                if (freed >= bytes) break
+                if (delete(entry)) freed += entry.sizeBytes
+            }
+            return freed
         }
 
         private suspend fun delete(entry: PrefetchEntry): Boolean =
             store.delete(entry.serverId, entry.bookId, entry.resourcePath, entry.variant)
 
-        /** entryを[window]基準で3層へ分類。戻り値=[TIER_PROTECTED]なら保護(Window内未読)。 */
-        private fun tierOf(
+        /** CSS・画像・フォントは複数の章で使うため、読み終えたとはみなさない。 */
+        private fun isAlreadyRead(
             entry: PrefetchEntry,
             window: ProtectedWindow,
-        ): Int =
-            when {
-                entry.serverId != window.serverId -> TIER_OUT_OF_CONTEXT
-                entry.bookId in window.nextBookIds -> TIER_PROTECTED
-                entry.bookId == window.currentBookId -> tierOfCurrentBook(entry, window)
-                else -> TIER_OUT_OF_CONTEXT
-            }
-
-        /** 現Book内エントリのTier判定。画像系(pageNumber)とEPUB(href)で分岐。 */
-        private fun tierOfCurrentBook(
-            entry: PrefetchEntry,
-            window: ProtectedWindow,
-        ): Int =
-            when {
-                // 画像系PAGE: pageNumber基準(従来ロジック)。
-                entry.resourceKind == PrefetchStore.RESOURCE_KIND_PAGE ->
-                    pageTier(entry.pageNumber, window.currentPageNumber)
-                // EPUB: 現章(href一致)=保護・現Bookの非HTMLリソース=保護(章横断共有)・他章=既読後方。
-                window.currentChapterHref != null &&
-                    entry.resourcePath == window.currentChapterHref -> TIER_PROTECTED
-                entry.resourceKind == PrefetchStore.RESOURCE_KIND_HTML -> TIER_BEHIND_READ
-                else -> TIER_PROTECTED // CSS/画像/フォントは章横断で共有されるため保護
-            }
-
-        /** 画像系PAGEのTier。pageNumber=null(異常)は文脈外扱い。 */
-        private fun pageTier(
-            pageNumber: Int?,
-            currentPageNumber: Int,
-        ): Int =
-            when {
-                pageNumber == null -> TIER_OUT_OF_CONTEXT
-                pageNumber >= currentPageNumber -> TIER_PROTECTED
-                else -> TIER_BEHIND_READ
+        ): Boolean =
+            when (entry.resourceKind) {
+                PrefetchStore.RESOURCE_KIND_PAGE -> (entry.pageNumber ?: 0) < window.currentPageNumber
+                PrefetchStore.RESOURCE_KIND_HTML -> entry.resourcePath !in window.unreadResources
+                else -> false
             }
 
         private companion object {
-            private const val TIER_OUT_OF_CONTEXT = 1 // 文脈外(他サーバ・同サーバ他Book)。破棄優先。
-            private const val TIER_BEHIND_READ = 2 // 現Book既読後方。次優先。
-            private const val TIER_PROTECTED = 3 // Window内未読(現Book現在位置以降・次Book)。保護。
+            const val BATCH_SIZE = 100
         }
     }

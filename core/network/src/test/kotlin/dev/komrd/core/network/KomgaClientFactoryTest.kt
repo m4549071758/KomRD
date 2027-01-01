@@ -170,7 +170,7 @@ class KomgaClientFactoryTest {
                 assertTrue(authenticated is ConnectionResult.Authenticated)
                 assertEquals("user-1", (authenticated as ConnectionResult.Authenticated).userId)
                 val request = server.takeRequest()
-                assertEquals("/api/v1/users/me", request.url.encodedPath)
+                assertEquals("/api/v2/users/me", request.url.encodedPath)
             }
         }
 
@@ -224,6 +224,78 @@ class KomgaClientFactoryTest {
             } finally {
                 server.close()
             }
+        }
+
+    @Test
+    fun pinnedCertificate_isAcceptedEvenWhenHostnameDiffers() =
+        runTest {
+            val server = MockWebServer()
+            server.useHttps(serverSslSocketFactory())
+            try {
+                server.start()
+                server.enqueueJson(WHOAMI_JSON)
+                val trustStore = InMemoryServerTrustStore()
+                val url = server.url("/").toString().replace("localhost", "127.0.0.1")
+                val target = Server("s4", "Home", url, AuthMethod.ApiKey("k"))
+                val untrusted = KomgaClientFactory(trustStore = trustStore).clientFor(target).verifyConnection()
+                val certificate =
+                    ((untrusted as KomgaResult.Failure).error as KomgaError.UntrustedCertificate).certificate!!
+
+                trustStore.replacePins("s4", setOf(certificate.sha256Fingerprint))
+                val pinned = KomgaClientFactory(trustStore = trustStore).clientFor(target).verifyConnection()
+
+                assertTrue("$pinned", pinned is KomgaResult.Success)
+            } finally {
+                server.close()
+            }
+        }
+
+    @Test
+    fun redirectToAnotherOrigin_doesNotReceiveCredentials() =
+        runTest {
+            withServer { komga ->
+                withServer { other ->
+                    for (auth in listOf(AuthMethod.ApiKey("secret"), AuthMethod.Basic("alice", "pw"))) {
+                        komga.enqueue(
+                            MockResponse
+                                .Builder()
+                                .code(302)
+                                .addHeader("Location", other.url("/x"))
+                                .build(),
+                        )
+                        other.enqueue(MockResponse.Builder().code(401).build())
+
+                        factory().clientFor(Server("s1", "Home", komga.url("/").toString(), auth)).listLibraries()
+
+                        val leaked = other.takeRequest().headers
+                        assertNull(leaked["X-API-Key"])
+                        assertNull(leaked["X-Auth-Token"])
+                        assertNull(leaked["Authorization"])
+                    }
+                    assertEquals("401でも資格情報を付けて再送しない", 2, other.requestCount)
+                }
+            }
+        }
+
+    @Test
+    fun clientFor_rebuildsWhenConnectionSettingsChange_butNotForRename() {
+        val factory = factory()
+        val original = Server("s1", "Home", "https://a.example", AuthMethod.ApiKey("k"))
+        val client = factory.clientFor(original)
+
+        assertTrue(client === factory.clientFor(original.copy(name = "Renamed")))
+        assertTrue(client !== factory.clientFor(original.copy(baseUrl = "https://b.example")))
+    }
+
+    @Test
+    fun invalidBaseUrl_returnsFailureInsteadOfThrowing() =
+        runTest {
+            for (url in listOf("https://", "https://exa mple.com", "https://host:99999", "")) {
+                assertTrue(url, !isValidBaseUrl(url))
+                val result = factory().clientFor(Server("s1", "Home", url, AuthMethod.ApiKey("k"))).listLibraries()
+                assertTrue(url, result is KomgaResult.Failure)
+            }
+            assertTrue(isValidBaseUrl("http://192.168.1.2:25600/komga"))
         }
 
     private fun serverSslSocketFactory(): javax.net.ssl.SSLSocketFactory {

@@ -8,7 +8,6 @@ import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -76,7 +75,7 @@ class PrefetchIndexDaoTest {
         }
 
     @Test
-    fun listByBook_and_listByServer_isolateByServer() =
+    fun listByBook_isolatesByServer() =
         runTest {
             db.serversDao().upsert(server("s2"))
             dao.upsert(entry("s1", "b1", "1", sizeBytes = 10L, fetchedAt = 1L))
@@ -85,8 +84,7 @@ class PrefetchIndexDaoTest {
             dao.upsert(entry("s2", "b1", "1", sizeBytes = 40L, fetchedAt = 4L))
 
             assertEquals(2, dao.listByBook("s1", "b1").size)
-            assertEquals(3, dao.listByServer("s1").size)
-            assertTrue(dao.listByServer("s2").all { it.serverId == "s2" })
+            assertEquals(listOf("s2"), dao.listByBook("s2", "b1").map { it.serverId })
         }
 
     @Test
@@ -118,12 +116,13 @@ class PrefetchIndexDaoTest {
         }
 
     @Test
-    fun deleteByKey_removesOnlyThatEntry() =
+    fun deleteGeneration_removesOnlyMatchingFetch() =
         runTest {
             dao.upsert(entry("s1", "b1", "1", sizeBytes = 10L, fetchedAt = 1L))
             dao.upsert(entry("s1", "b1", "2", sizeBytes = 20L, fetchedAt = 2L))
 
-            dao.deleteByKey("s1", "b1", "1", "full")
+            assertEquals(0, dao.deleteGeneration("s1", "b1", "1", "full", fetchedAt = 9L))
+            assertEquals(1, dao.deleteGeneration("s1", "b1", "1", "full", fetchedAt = 1L))
 
             assertNull(dao.find("s1", "b1", "1", "full"))
             assertEquals(20L, dao.find("s1", "b1", "2", "full")?.sizeBytes)
@@ -137,10 +136,9 @@ class PrefetchIndexDaoTest {
             dao.upsert(entry("s1", "b2", "1", sizeBytes = 20L, fetchedAt = 2L))
             dao.upsert(entry("s2", "b1", "1", sizeBytes = 30L, fetchedAt = 3L))
 
-            dao.deleteByServer("s1")
+            assertEquals(2, dao.deleteByServer("s1"))
 
-            assertTrue(dao.listByServer("s1").isEmpty())
-            assertEquals(1, dao.listByServer("s2").size)
+            assertEquals(listOf("s2"), dao.listAll().map { it.serverId })
         }
 
     @Test
@@ -178,6 +176,31 @@ class PrefetchIndexDaoTest {
             assertEquals("HTML", found?.resourceKind)
             assertNull(found?.pageNumber)
             assertEquals("OEBPS/ch1.xhtml", found?.resourcePath)
+        }
+
+    @Test
+    fun listOutside_excludesOnlyGivenBooksOfThatServer_oldestFirst() =
+        runTest {
+            db.serversDao().upsert(server("s2"))
+            dao.upsert(entry("s1", "b1", "1", sizeBytes = 1L, fetchedAt = 1L))
+            dao.upsert(entry("s1", "b3", "1", sizeBytes = 1L, fetchedAt = 4L))
+            dao.upsert(entry("s2", "b1", "1", sizeBytes = 1L, fetchedAt = 3L))
+            dao.upsert(entry("s1", "b2", "1", sizeBytes = 1L, fetchedAt = 2L))
+
+            val outside = dao.listOutside("s1", setOf("b1", "b2"), limit = 10)
+
+            assertEquals(listOf("s2" to "b1", "s1" to "b3"), outside.map { it.serverId to it.bookId })
+            assertEquals(1, dao.listOutside("s1", setOf("b1", "b2"), limit = 1).size)
+            assertEquals(4, dao.listOutside("", emptySet(), limit = 10).size)
+        }
+
+    @Test
+    fun listExpired_returnsOnlyOlderFetches() =
+        runTest {
+            dao.upsert(entry("s1", "b1", "1", sizeBytes = 1L, fetchedAt = 1L))
+            dao.upsert(entry("s1", "b1", "2", sizeBytes = 1L, fetchedAt = 5L))
+
+            assertEquals(listOf("1"), dao.listExpired(5L, limit = 10).map { it.resourcePath })
         }
 
     private fun server(id: String) =

@@ -40,16 +40,16 @@ class PrefetchFetcherFactoryTest {
         PrefetchFetcher(
             BookPageImage("s1", "b1", 1, server.url("/p1").toString()),
             OkHttpClient(),
-            store,
-            ResourceFetchLocks(),
+            ResourceCache(store),
+            { _, _, _ -> },
         )
 
     private fun jpegFetcher(store: PrefetchStore): PrefetchFetcher =
         PrefetchFetcher(
             BookPageImage("s1", "b1", 1, server.url("/p1").toString(), "jpeg"),
             OkHttpClient(),
-            store,
-            ResourceFetchLocks(),
+            ResourceCache(store),
+            { _, _, _ -> },
         )
 
     @Test

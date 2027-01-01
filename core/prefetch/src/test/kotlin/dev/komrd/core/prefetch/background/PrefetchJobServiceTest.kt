@@ -24,7 +24,7 @@ import org.robolectric.util.ReflectionHelpers
  *
  * 検証範囲（軽量）:
  * - [onStartJob] は serviceScope.launch して true を返す（非同期で継続する宣言）。
- * - [onStopJob] は serviceScope.cancel + notifier.cancel して false を返す（再スケジュールしない）。
+ * - [onStopJob] は serviceScope.cancel + notifier.cancel して true を返す（システム都合の停止なら再開）。
  *
  * 完全なFGS昇格〜Idle到達〜jobFinished のHilt込みシナリオは実機検証TODO（PR本文に明記）。
  * 本テストでは restore() が [HangingPrefetchContextStore] で永遠に suspend するよう缚り、
@@ -50,6 +50,7 @@ class PrefetchJobServiceTest {
                     KomgaResult.Success(BookDetail("b1", serverId = "s1", name = "b1", pages = emptyList())),
                 ),
                 controller,
+                FakePrefetchSettingsStore(),
             )
         service = Robolectric.buildService(TestablePrefetchJobService::class.java).get()
         service.controllerOverride = controller
@@ -68,16 +69,17 @@ class PrefetchJobServiceTest {
         val result = service.onStartJob(unusedParams())
 
         assertEquals("onStartJobは非同期継続を宣言しtrueを返す", true, result)
+        assertEquals("復元を待たずに通知を渡す", 1, service.notifications)
     }
 
     @Test
-    fun onStopJob_cancelsScopeAndReturnsFalse() {
+    fun onStopJob_cancelsScopeAndAsksToReschedule() {
         // 先に onStartJob して serviceScope.launch を発生させる。
         service.onStartJob(unusedParams())
 
         val result = service.onStopJob(unusedParams())
 
-        assertEquals("onStopJobは再スケジュールせずfalseを返す", false, result)
+        assertEquals("システム都合の停止は再開を求める", true, result)
     }
 
     /**
@@ -94,6 +96,14 @@ class PrefetchJobServiceTest {
         var controllerOverride: dev.komrd.core.prefetch.PrefetchController? = null
         var restorerOverride: PrefetchRestorer? = null
         var notifierOverride: PrefetchNotifier? = null
+        var notifications = 0
+
+        override fun showNotification(
+            params: JobParameters,
+            notification: android.app.Notification,
+        ) {
+            notifications++
+        }
 
         override fun resolveController() = controllerOverride!!
 

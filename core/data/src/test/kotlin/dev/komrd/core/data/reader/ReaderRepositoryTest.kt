@@ -9,6 +9,7 @@ import dev.komrd.core.model.Server
 import dev.komrd.core.network.KomgaClientFactory
 import dev.komrd.core.network.auth.InMemorySessionStore
 import dev.komrd.core.network.tls.InMemoryServerTrustStore
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
@@ -116,7 +117,7 @@ class ReaderRepositoryTest {
         }
 
     @Test
-    fun loadBook_nullDimensions_resolvedViaResolver() =
+    fun loadBook_returnsBeforeResolvingDimensions_thenFillsNearestFirst() =
         runTest {
             withServer { server ->
                 server.enqueueJson(BOOK_JSON)
@@ -132,12 +133,11 @@ class ReaderRepositoryTest {
                 )
                 server.enqueueJson(SERIES_JSON)
 
-                val result =
-                    repository(FakeDimensionResolver())
-                        .loadBook(server.asServer(), "book-1")
+                val repository = repository(FakeDimensionResolver())
+                val result = repository.loadBook(server.asServer(), "book-1") as KomgaResult.Success
+                assertNull("開く前には調べない", result.value.pages[1].width)
 
-                assertTrue(result is KomgaResult.Success)
-                val pages = (result as KomgaResult.Success).value.pages
+                val pages = repository.resolveDimensions(server.asServer(), result.value, 0).toList().last()
                 assertEquals(3, pages.size)
                 // page 1, 3 はmetadataのまま。page 2 はresolverが埋めた実寸。
                 assertEquals(800, pages[0].width)
@@ -167,6 +167,34 @@ class ReaderRepositoryTest {
                 assertEquals(1, server.requestCount)
                 assertEquals("/api/v1/books/book-1", server.takeRequest().url.encodedPath)
             }
+        }
+
+    @Test
+    fun resolveDimensions_startsFromReadingPosition_andStopsWhenNothingResolves() =
+        runTest {
+            val asked = mutableListOf<Int>()
+            val offline =
+                object : PageDimensionResolver {
+                    override suspend fun resolve(
+                        client: dev.komrd.core.network.KomgaClient,
+                        book: dev.komrd.core.model.BookDetail,
+                        page: dev.komrd.core.model.BookPage,
+                    ) = page.also { asked += it.number }
+                }
+            val pages =
+                (1..9).map {
+                    dev.komrd.core.model
+                        .BookPage(it, "u")
+                }
+            val book =
+                dev.komrd.core.model
+                    .BookDetail(id = "b", serverId = "s1", name = "b", pages = pages)
+            val server = Server("s1", "Home", "https://k.example", AuthMethod.ApiKey("k"))
+
+            val emitted = repository(offline).resolveDimensions(server, book, fromIndex = 6).toList()
+
+            assertTrue(emitted.isEmpty())
+            assertEquals("圏外なら最初の組で打ち切る", listOf(7, 8), asked)
         }
 
     private fun repository(resolver: PageDimensionResolver = NoOpPageDimensionResolver): ReaderRepository =
@@ -214,7 +242,7 @@ class ReaderRepositoryTest {
     private class FakeDimensionResolver : PageDimensionResolver {
         override suspend fun resolve(
             client: dev.komrd.core.network.KomgaClient,
-            bookId: String,
+            book: dev.komrd.core.model.BookDetail,
             page: dev.komrd.core.model.BookPage,
         ): dev.komrd.core.model.BookPage = page.copy(width = 1000, height = 1500)
     }

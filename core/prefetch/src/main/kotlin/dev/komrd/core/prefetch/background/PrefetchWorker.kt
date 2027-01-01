@@ -1,11 +1,13 @@
 package dev.komrd.core.prefetch.background
 
 import android.content.Context
+import android.util.Log
 import androidx.annotation.VisibleForTesting
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import dev.komrd.core.prefetch.PrefetchController
 import dev.komrd.core.prefetch.PrefetchState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -27,7 +29,14 @@ open class PrefetchWorker(
         if (initial is PrefetchState.Idle) return Result.success()
 
         // dataSync FGS昇格＋通知表示（ForegroundInfoにtype指定）。テストで上書き可能。
-        enterForeground(initial as PrefetchState.Running)
+        try {
+            enterForeground(initial as PrefetchState.Running)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IllegalStateException) {
+            // 背面からは前面サービスへ昇格できない。通常の実行時間の範囲で取得を続ける。
+            Log.w(TAG, "Foreground promotion was not allowed.", e)
+        }
 
         // Running中の進捗を通知へ反映しつつ、Idleになるまで待機。Idle到達でprogressJobをcancelし
         // coroutineScope を完了させる（collect は無限のため明示cancelしないと完了しない）。
@@ -53,5 +62,9 @@ open class PrefetchWorker(
     @VisibleForTesting
     protected open suspend fun enterForeground(state: PrefetchState.Running) {
         setForeground(notifier.buildForegroundInfo(state))
+    }
+
+    private companion object {
+        const val TAG = "PrefetchWorker"
     }
 }

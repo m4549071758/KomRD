@@ -1,8 +1,12 @@
 package dev.komrd.feature.readerepub
 
+import dev.komrd.core.cache.PrefetchEntry
+import dev.komrd.core.cache.PrefetchStore
+import dev.komrd.core.cache.ResourceCache
 import dev.komrd.core.common.error.KomgaError
 import dev.komrd.core.common.result.KomgaResult
 import dev.komrd.core.data.epub.EpubRepository
+import dev.komrd.core.data.epub.EpubResourceLoader
 import dev.komrd.core.data.prefetch.NextBookResolver
 import dev.komrd.core.data.server.ServerRepository
 import dev.komrd.core.datastore.PrefetchSettingsStore
@@ -14,13 +18,13 @@ import dev.komrd.core.model.EpubResource
 import dev.komrd.core.model.ReadingContext
 import dev.komrd.core.model.Server
 import dev.komrd.core.network.KomgaClientFactory
-import dev.komrd.core.network.auth.InMemorySessionStore
 import dev.komrd.core.network.tls.InMemoryServerTrustStore
 import dev.komrd.core.prefetch.PrefetchContext
 import dev.komrd.core.prefetch.PrefetchContextStore
 import dev.komrd.core.prefetch.PrefetchController
 import dev.komrd.core.prefetch.PrefetchState
 import dev.komrd.core.sync.EpubProgressSyncEngine
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -230,6 +234,115 @@ class EpubReaderViewModelTest {
             assertTrue(call.locator.totalProgression != null)
         }
 
+    @Test
+    fun closingBeforeDebounce_stillSyncsLatestPosition() =
+        runTest(testDispatcher) {
+            val syncEngine = FakeEpubProgressSyncEngine()
+            val vm = viewModel(epubProgressSyncEngine = syncEngine)
+            val owner = androidx.lifecycle.ViewModelStore().apply { put("vm", vm) }
+            vm.bind("s1", "book-1")
+            advanceUntilIdle()
+
+            vm.setCurrentChapter(1)
+            owner.clear()
+            advanceUntilIdle()
+
+            assertEquals(listOf("OEBPS/ch2.xhtml"), syncEngine.syncCalls.map { it.locator.href })
+        }
+
+    @Test
+    fun scrollPosition_isSentAsNearestPositionKomgaAccepts() =
+        runTest(testDispatcher) {
+            val syncEngine = FakeEpubProgressSyncEngine()
+            val positions = listOf(0f, 0.25f, 0.5f, 0.75f).mapIndexed { i, p -> position("OEBPS/ch1.xhtml", p, i + 1) }
+            val repository =
+                FakeEpubRepository(manifestResult = { KomgaResult.Success(manifest()) }, positions = positions)
+            val vm = viewModel(epubRepository = repository, epubProgressSyncEngine = syncEngine)
+            vm.bind("s1", "book-1")
+            advanceUntilIdle()
+
+            for (scrolled in listOf(0.6f, 1f)) {
+                vm.onScrollProgression(scrolled)
+                advanceUntilIdle()
+            }
+
+            assertEquals(listOf(0.5f, 0.75f), syncEngine.syncCalls.map { it.locator.progression })
+            assertEquals(
+                4,
+                syncEngine.syncCalls
+                    .last()
+                    .locator.position,
+            )
+            assertEquals("画面側の位置は丸めない", 1f, (vm.uiState.value as EpubReaderUiState.Ready).locator?.progression)
+        }
+
+    @Test
+    fun unknownServerPosition_isNotOverwrittenByEarlierPosition() =
+        runTest(testDispatcher) {
+            val syncEngine = FakeEpubProgressSyncEngine()
+            val results =
+                ArrayDeque(
+                    listOf<KomgaResult<EpubLocator?>>(
+                        KomgaResult.Failure(KomgaError.Http(500, "boom")),
+                        KomgaResult.Success(position("OEBPS/ch2.xhtml", 0.5f, 9).copy(totalProgression = 0.75f)),
+                        KomgaResult.Success(position("OEBPS/ch2.xhtml", 0.5f, 9).copy(totalProgression = 0.75f)),
+                    ),
+                )
+            val repository =
+                FakeEpubRepository(
+                    manifestResult = { KomgaResult.Success(manifest()) },
+                    progressionResult = { results.removeFirst() },
+                )
+            val vm = viewModel(epubRepository = repository, epubProgressSyncEngine = syncEngine)
+            vm.bind("s1", "book-1")
+            advanceUntilIdle()
+
+            vm.onScrollProgression(0.1f)
+            advanceUntilIdle()
+            assertTrue("サーバの方が先へ進んでいる", syncEngine.syncCalls.isEmpty())
+
+            vm.setCurrentChapter(1)
+            vm.onScrollProgression(0.9f)
+            advanceUntilIdle()
+            assertEquals(1, syncEngine.syncCalls.size)
+        }
+
+    @Test
+    fun chapterLink_movesReadingPositionToThatChapter() =
+        runTest(testDispatcher) {
+            val vm = viewModel()
+            vm.bind("s1", "book-1")
+            advanceUntilIdle()
+
+            vm.onChapterLinkFollowed(1)
+            vm.onScrollProgression(0.5f)
+
+            val ready = vm.uiState.value as EpubReaderUiState.Ready
+            assertEquals(1, ready.currentChapterIndex)
+            assertEquals("OEBPS/ch2.xhtml", ready.locator?.href)
+        }
+
+    @Test
+    fun prefetchedChapter_isServedFromCacheWithoutNetwork() =
+        runTest(testDispatcher) {
+            val cached =
+                java.io.File
+                    .createTempFile("ch1", ".xhtml")
+                    .apply { writeText("<html/>") }
+            val vm = viewModel(prefetchStore = EmptyPrefetchStore("OEBPS/ch1.xhtml" to cached))
+            vm.bind("s1", "book-1")
+            advanceUntilIdle()
+
+            assertEquals(cached, vm.loadResource("OEBPS/ch1.xhtml"))
+            cached.delete()
+        }
+
+    private fun position(
+        href: String,
+        progression: Float,
+        position: Int,
+    ) = EpubLocator(href = href, progression = progression, totalProgression = progression / 2, position = position)
+
     @Suppress("LongParameterList")
     private fun viewModel(
         serverRepository: ServerRepository = FakeServerRepository(server()),
@@ -239,6 +352,7 @@ class EpubReaderViewModelTest {
         prefetchSettingsStore: PrefetchSettingsStore = FakePrefetchSettingsStore(),
         prefetchContextStore: PrefetchContextStore = FakePrefetchContextStore(),
         nextBookResolver: NextBookResolver = FakeNextBookResolver(),
+        prefetchStore: PrefetchStore = EmptyPrefetchStore(),
     ): EpubReaderViewModel =
         EpubReaderViewModel(
             serverRepository = serverRepository,
@@ -248,11 +362,14 @@ class EpubReaderViewModelTest {
             prefetchSettingsStore = prefetchSettingsStore,
             prefetchContextStore = prefetchContextStore,
             nextBookResolver = nextBookResolver,
-            clientFactory =
-                KomgaClientFactory(
-                    sessionStore = InMemorySessionStore(),
+            resourceLoader =
+                EpubResourceLoader(
+                    clientFactory = KomgaClientFactory(trustStore = InMemoryServerTrustStore()),
                     trustStore = InMemoryServerTrustStore(),
+                    cache = ResourceCache(prefetchStore),
+                    trimmer = { _, _, _ -> },
                 ),
+            applicationScope = CoroutineScope(testDispatcher),
         )
 
     private fun server() =
@@ -311,12 +428,17 @@ private class FakeServerRepository(
         newFingerprint: String,
     ): Boolean = false
 
+    override fun hasPinnedCertificate(serverId: String): Boolean = false
+
+    override suspend fun unpinCertificate(serverId: String) = Unit
+
     override fun certificateInfoOf(error: KomgaError): dev.komrd.core.common.error.CertificateInfo? = null
 }
 
 private class FakeEpubRepository(
     private val manifestResult: () -> KomgaResult<EpubManifest>,
     private val progressionResult: () -> KomgaResult<EpubLocator?> = { KomgaResult.Success<EpubLocator?>(null) },
+    private val positions: List<EpubLocator> = emptyList(),
 ) : EpubRepository {
     override suspend fun loadManifest(
         server: Server,
@@ -332,7 +454,7 @@ private class FakeEpubRepository(
     override suspend fun loadPositions(
         server: Server,
         bookId: String,
-    ): KomgaResult<List<EpubLocator>> = KomgaResult.Success(emptyList())
+    ): KomgaResult<List<EpubLocator>> = KomgaResult.Success(positions)
 
     override suspend fun loadProgression(
         server: Server,
@@ -349,6 +471,7 @@ internal class FakeEpubProgressSyncEngine : EpubProgressSyncEngine {
 
     val syncCalls = mutableListOf<SyncCall>()
     val flushCalls = mutableListOf<String>()
+    var unsent: EpubLocator? = null
 
     override suspend fun sync(
         server: Server,
@@ -358,6 +481,11 @@ internal class FakeEpubProgressSyncEngine : EpubProgressSyncEngine {
         syncCalls.add(SyncCall(server, bookId, locator))
         return KomgaResult.Success(Unit)
     }
+
+    override suspend fun flushBook(
+        server: Server,
+        bookId: String,
+    ): EpubLocator? = unsent
 
     override suspend fun flushPending(server: Server) {
         flushCalls.add(server.id)
@@ -442,4 +570,63 @@ private class FakeNextBookResolver : NextBookResolver {
         context: ReadingContext,
         count: Int,
     ): KomgaResult<List<dev.komrd.core.model.NextBook>> = KomgaResult.Success(emptyList())
+}
+
+/** [cached]以外は未保存として振る舞う[PrefetchStore]。 */
+private class EmptyPrefetchStore(
+    private vararg val cached: Pair<String, java.io.File>,
+) : PrefetchStore {
+    override suspend fun put(
+        serverId: String,
+        bookId: String,
+        resourcePath: String,
+        resourceKind: String,
+        variant: String,
+        source: okio.Source,
+        etag: String?,
+    ): PrefetchEntry = error("unused")
+
+    override suspend fun get(
+        serverId: String,
+        bookId: String,
+        resourcePath: String,
+        variant: String,
+    ): PrefetchEntry? =
+        cached.firstOrNull { it.first == resourcePath }?.let { (path, file) ->
+            PrefetchEntry(serverId, bookId, path, "HTML", variant, file, file.length(), 0L, 0L, etag = null)
+        }
+
+    override suspend fun listByBook(
+        serverId: String,
+        bookId: String,
+    ): List<PrefetchEntry> = emptyList()
+
+    override suspend fun listAll(): List<PrefetchEntry> = emptyList()
+
+    override suspend fun listExpired(
+        fetchedBefore: Long,
+        limit: Int,
+    ): List<PrefetchEntry> = emptyList()
+
+    override suspend fun listOutside(
+        serverId: String,
+        bookIds: Set<String>,
+        limit: Int,
+    ): List<PrefetchEntry> = emptyList()
+
+    override suspend fun sumBytes(): Long = 0L
+
+    override suspend fun delete(
+        serverId: String,
+        bookId: String,
+        resourcePath: String,
+        variant: String,
+    ): Boolean = false
+
+    override suspend fun deleteByBook(
+        serverId: String,
+        bookId: String,
+    ): Int = 0
+
+    override suspend fun deleteByServer(serverId: String): Int = 0
 }

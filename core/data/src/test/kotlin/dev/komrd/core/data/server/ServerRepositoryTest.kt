@@ -53,6 +53,7 @@ class ServerRepositoryTest {
 
     private val invalidatedImageLoaders = mutableListOf<String>()
     private val purgedServers = mutableListOf<String>()
+    private val stoppedServers = mutableListOf<String>()
 
     private fun repo() =
         ServerRepositoryImpl(
@@ -61,8 +62,9 @@ class ServerRepositoryTest {
             clientFactory = factory,
             trustStore = trustStore,
             invalidateImageLoaders = { invalidatedImageLoaders += it },
+            stopPrefetch = { stoppedServers += it },
             purgeCachedPages = { id ->
-                assertEquals("索引が残っているうちに消す", 1, serversDao.count())
+                assertEquals("先読みを止めてから消す", id, stoppedServers.last())
                 purgedServers += id
             },
             clock = { 100L },
@@ -115,6 +117,37 @@ class ServerRepositoryTest {
             // invalidate でキャッシュが破棄され、次回 clientFor は新インスタンスを返す
             val rebuilt = factory.clientFor(sampleServer())
             assertTrue(original !== rebuilt)
+        }
+
+    @Test
+    fun update_connectionChange_purgesCache_butRenameAndPasswordDoNot() =
+        runTest {
+            val repository = repo()
+            val original = sampleServer("https://a.example").copy(auth = AuthMethod.Basic("alice", "old"))
+            repository.add(original)
+
+            repository.update(original.copy(name = "Renamed"))
+            repository.update(original.copy(auth = AuthMethod.Basic("alice", "new")))
+            assertTrue(purgedServers.isEmpty())
+
+            repository.update(original.copy(auth = AuthMethod.Basic("bob", "new")))
+            repository.update(original.copy(baseUrl = "https://b.example"))
+            assertEquals(listOf("s1", "s1"), purgedServers)
+        }
+
+    @Test
+    fun unpinCertificate_removesPin_andRebuildsClients() =
+        runTest {
+            val repository = repo()
+            repository.add(sampleServer())
+            repository.pinCertificate("s1", certificateInfo("AA:BB"))
+            assertTrue(repository.hasPinnedCertificate("s1"))
+            val before = factory.clientFor(sampleServer())
+
+            repository.unpinCertificate("s1")
+
+            assertEquals(false, repository.hasPinnedCertificate("s1"))
+            assertTrue(before !== factory.clientFor(sampleServer()))
         }
 
     @Test

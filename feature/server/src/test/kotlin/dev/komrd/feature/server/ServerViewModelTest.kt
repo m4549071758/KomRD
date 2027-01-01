@@ -70,8 +70,8 @@ class ServerViewModelTest {
             vm.onAdd()
             vm.onSaveForm()
             val errored = vm.uiState.value.form!!
-            assertEquals("名前を入力してください", errored.nameError)
-            assertEquals("URLを入力してください", errored.urlError)
+            assertEquals(R.string.server_form_error_name_required, errored.nameError)
+            assertEquals(R.string.server_form_error_url_required, errored.urlError)
             vm.onFormNameChange("Home")
             vm.onFormUrlChange("https://komga.example")
             vm.onFormAuthChange(AuthMethodSelection.ApiKey)
@@ -93,10 +93,29 @@ class ServerViewModelTest {
             vm.onFormUrlChange("ftp://bad")
             vm.onSaveForm()
             assertEquals(
-                "http(s):// で始まるURLを入力してください",
+                R.string.server_form_error_url_scheme,
                 vm.uiState.value.form
                     ?.urlError,
             )
+        }
+
+    @Test
+    fun onSaveForm_unparsableUrl_isRejectedBeforeSaving() =
+        runTest(dispatcher) {
+            val vm = createVm()
+            vm.onAdd()
+            vm.onFormNameChange("Home")
+            for (url in listOf("https://", "https://my server", "https://host:abc", "https://host/?a=b")) {
+                vm.onFormUrlChange(url)
+                vm.onSaveForm()
+                assertEquals(
+                    url,
+                    R.string.server_form_error_url_invalid,
+                    vm.uiState.value.form
+                        ?.urlError,
+                )
+            }
+            assertTrue(repo.addedServers.isEmpty())
         }
 
     @Test
@@ -321,6 +340,10 @@ private class FakeServerRepository : ServerRepository {
         serverId: String,
         newFingerprint: String,
     ): Boolean = mismatchResult
+
+    override fun hasPinnedCertificate(serverId: String): Boolean = false
+
+    override suspend fun unpinCertificate(serverId: String) = Unit
 
     override fun certificateInfoOf(error: KomgaError): CertificateInfo? {
         val untrusted = error as? KomgaError.UntrustedCertificate ?: return null

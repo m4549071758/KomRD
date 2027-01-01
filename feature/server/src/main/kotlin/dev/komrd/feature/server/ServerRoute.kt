@@ -23,6 +23,8 @@ fun ServerRoute(
         onDelete = viewModel::onDelete,
         onSelectActive = viewModel::onSelectActive,
         onVerifyConnection = viewModel::onVerifyConnection,
+        isCertificatePinned = viewModel::isCertificatePinned,
+        onUnpinCertificate = viewModel::onUnpinCertificate,
         onOpenSettings = onOpenSettings,
         onDismissConnectionTest = viewModel::onDismissConnectionTest,
         onConfirmPin = viewModel::onConfirmPin,

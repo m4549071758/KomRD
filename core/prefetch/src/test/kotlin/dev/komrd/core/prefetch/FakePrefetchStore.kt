@@ -2,6 +2,8 @@ package dev.komrd.core.prefetch
 
 import dev.komrd.core.cache.PrefetchEntry
 import dev.komrd.core.cache.PrefetchStore
+import okio.Source
+import okio.buffer
 import java.io.File
 import java.util.concurrent.atomic.AtomicLong
 
@@ -26,10 +28,11 @@ class FakePrefetchStore : PrefetchStore {
         resourcePath: String,
         resourceKind: String,
         variant: String,
-        bytes: ByteArray,
+        source: Source,
         etag: String?,
     ): PrefetchEntry {
         putFailure(resourcePath)?.let { throw it }
+        val bytes = source.buffer().readByteArray()
         val key = Key(serverId, bookId, resourcePath, variant)
         val now = clock.incrementAndGet()
         val entry =
@@ -65,13 +68,28 @@ class FakePrefetchStore : PrefetchStore {
         return touched
     }
 
+    var listByBookCalls = 0
+        private set
+
     override suspend fun listByBook(
         serverId: String,
         bookId: String,
-    ): List<PrefetchEntry> = entries.filter { it.key.serverId == serverId && it.key.bookId == bookId }.values.toList()
+    ): List<PrefetchEntry> {
+        listByBookCalls++
+        val matching = entries.values.filter { it.serverId == serverId && it.bookId == bookId }
+        return matching.sortedBy { it.lastAccessedAt }
+    }
 
-    override suspend fun listByServer(serverId: String): List<PrefetchEntry> =
-        entries.filter { it.key.serverId == serverId }.values.toList()
+    override suspend fun listExpired(
+        fetchedBefore: Long,
+        limit: Int,
+    ): List<PrefetchEntry> = entries.values.filter { it.fetchedAt < fetchedBefore }.take(limit)
+
+    override suspend fun listOutside(
+        serverId: String,
+        bookIds: Set<String>,
+        limit: Int,
+    ): List<PrefetchEntry> = listAll().filterNot { it.serverId == serverId && it.bookId in bookIds }.take(limit)
 
     override suspend fun listAll(): List<PrefetchEntry> = entries.values.sortedBy { it.lastAccessedAt }.toList()
 

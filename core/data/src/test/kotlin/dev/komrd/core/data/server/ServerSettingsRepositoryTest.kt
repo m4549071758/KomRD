@@ -300,5 +300,9 @@ private class FakeServerRepository : ServerRepository {
         newFingerprint: String,
     ): Boolean = false
 
+    override fun hasPinnedCertificate(serverId: String): Boolean = false
+
+    override suspend fun unpinCertificate(serverId: String) = Unit
+
     override fun certificateInfoOf(error: KomgaError): dev.komrd.core.common.error.CertificateInfo? = null
 }

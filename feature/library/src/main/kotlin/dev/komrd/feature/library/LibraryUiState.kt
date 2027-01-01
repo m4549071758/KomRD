@@ -13,7 +13,10 @@ data class ServerLibraries(
     val libraries: List<Library>,
     val collections: List<Collection> = emptyList(),
     val readLists: List<ReadListSummary> = emptyList(),
+    /** 直近の取得の失敗。前回取得できた内容があれば、それと併存する。 */
     val error: KomgaError? = null,
+    /** 取得の完了待ち。 */
+    val loading: Boolean = false,
 )
 
 /** ライブラリ画面のUI状態。 */

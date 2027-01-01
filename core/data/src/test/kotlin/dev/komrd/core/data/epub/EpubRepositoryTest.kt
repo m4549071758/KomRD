@@ -44,6 +44,41 @@ class EpubRepositoryTest {
         }
 
     @Test
+    fun manifestPositionsAndProgression_useSameHref_forKomgaResponses() =
+        runTest {
+            withServer { server ->
+                val prefix = "https://proxy.example/komga/api/v1/books/book-1/resource/"
+                server.enqueueJson(
+                    MANIFEST_JSON
+                        .replace("OEBPS/ch1.xhtml", prefix + "OEBPS/resource/%E7%AC%AC1%20(a+b).xhtml")
+                        .replace("OEBPS/nav.xhtml", prefix + "OEBPS/nav.xhtml#start"),
+                )
+                server.enqueueJson(POSITIONS_JSON.replace("OEBPS/ch1.xhtml", "OEBPS/resource/第1 (a+b).xhtml"))
+                server.enqueueJson(PROGRESSION_JSON.replace("OEBPS/ch1.xhtml", SAVED_HREF))
+
+                val manifest = repository().loadManifest(server.asServer(), "book-1") as KomgaResult.Success
+                val positions = repository().loadPositions(server.asServer(), "book-1") as KomgaResult.Success
+                val progression = repository().loadProgression(server.asServer(), "book-1") as KomgaResult.Success
+
+                val href = "OEBPS/resource/%E7%AC%AC1%20%28a%2Bb%29.xhtml"
+                assertEquals(
+                    href,
+                    manifest.value.readingOrder
+                        .single()
+                        .href,
+                )
+                assertEquals(href, positions.value.single().href)
+                assertEquals(href, progression.value?.href)
+                assertEquals(
+                    "OEBPS/nav.xhtml#start",
+                    manifest.value.toc
+                        .single()
+                        .href,
+                )
+            }
+        }
+
+    @Test
     fun loadResource_returnsBytes() =
         runTest {
             withServer { server ->
@@ -166,6 +201,8 @@ class EpubRepositoryTest {
         )
 
     private companion object {
+        const val SAVED_HREF = "OEBPS/resource/%E7%AC%AC1%20(a%2Bb).xhtml"
+
         val MANIFEST_JSON =
             """
             {

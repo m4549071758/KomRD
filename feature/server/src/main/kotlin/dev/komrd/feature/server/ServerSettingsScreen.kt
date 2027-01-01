@@ -233,8 +233,11 @@ private fun ServerSettingsContent(
         content.feedback?.let { feedback ->
             val (message, color) =
                 when (feedback) {
-                    is ServerSettingsFeedback.Success -> feedback.message to KomrdTheme.colors.textSecondary
-                    is ServerSettingsFeedback.Failure -> feedback.message to KomrdTheme.colors.error
+                    is ServerSettingsFeedback.Success ->
+                        stringResource(feedback.message) to KomrdTheme.colors.textSecondary
+                    is ServerSettingsFeedback.Failure ->
+                        listOfNotNull(stringResource(feedback.message), feedback.detail)
+                            .joinToString(": ") to KomrdTheme.colors.error
                 }
             Row(
                 modifier = Modifier.fillMaxWidth(),

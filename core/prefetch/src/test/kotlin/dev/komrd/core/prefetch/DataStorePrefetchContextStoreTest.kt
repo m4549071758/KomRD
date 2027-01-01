@@ -1,5 +1,6 @@
 package dev.komrd.core.prefetch
 
+import dev.komrd.core.model.BookMediaProfile
 import dev.komrd.core.model.NextBook
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -33,12 +34,12 @@ class DataStorePrefetchContextStoreTest {
     fun save_then_read_returnsContext() =
         runTest {
             val store = DataStorePrefetchContextStore(RuntimeEnvironment.getApplication())
-            store.save(PrefetchContext("s1", "b1", 5, listOf(NextBook("b2", 30), NextBook("b3", 8))))
+            store.save(PrefetchContext("s1", "b1", 5, NEXT_BOOKS))
             val ctx = store.prefetchContext.first()
             assertEquals("s1", ctx?.serverId)
             assertEquals("b1", ctx?.bookId)
             assertEquals(5, ctx?.currentPage)
-            assertEquals(listOf(NextBook("b2", 30), NextBook("b3", 8)), ctx?.nextBooks)
+            assertEquals(NEXT_BOOKS, ctx?.nextBooks)
         }
 
     @Test
@@ -57,7 +58,7 @@ class DataStorePrefetchContextStoreTest {
     fun save_overwritesPreviousContext() =
         runTest {
             val store = DataStorePrefetchContextStore(RuntimeEnvironment.getApplication())
-            store.save(PrefetchContext("s1", "b1", 5, listOf(NextBook("b2", 30), NextBook("b3", 8))))
+            store.save(PrefetchContext("s1", "b1", 5, NEXT_BOOKS))
             store.save(PrefetchContext("s2", "b3", 12, emptyList()))
             val ctx = store.prefetchContext.first()
             assertEquals("s2", ctx?.serverId)
@@ -70,8 +71,12 @@ class DataStorePrefetchContextStoreTest {
     fun clear_removesContext() =
         runTest {
             val store = DataStorePrefetchContextStore(RuntimeEnvironment.getApplication())
-            store.save(PrefetchContext("s1", "b1", 5, listOf(NextBook("b2", 30), NextBook("b3", 8))))
+            store.save(PrefetchContext("s1", "b1", 5, NEXT_BOOKS))
             store.clear()
             assertNull(store.prefetchContext.first())
         }
+
+    private companion object {
+        val NEXT_BOOKS = listOf(NextBook("b2", 30, BookMediaProfile.PDF), NextBook("b3", 8))
+    }
 }

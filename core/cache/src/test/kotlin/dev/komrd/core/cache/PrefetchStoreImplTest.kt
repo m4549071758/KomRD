@@ -78,11 +78,11 @@ class PrefetchStoreImplTest {
     fun get_hit_touchesLastAccessedAt() =
         runTest {
             store.put("s1", "b1", "2", PrefetchStore.RESOURCE_KIND_PAGE, "full", byteArrayOf(1), etag = null)
-            now = 5000L
+            now += 60 * 60 * 1000L
             val entry = store.get("s1", "b1", "2", "full")
 
-            assertEquals(5000L, entry?.lastAccessedAt)
-            assertEquals(5000L, dao.find("s1", "b1", "2", "full")?.lastAccessedAt)
+            assertEquals(now, entry?.lastAccessedAt)
+            assertEquals(now, dao.find("s1", "b1", "2", "full")?.lastAccessedAt)
         }
 
     @Test
@@ -111,15 +111,14 @@ class PrefetchStoreImplTest {
     fun get_miss_returnsNull() = runTest { assertNull(store.get("s1", "b1", "2", "full")) }
 
     @Test
-    fun listByServer_isolatesByServer() =
+    fun listByBook_isolatesByServer() =
         runTest {
             store.put("s1", "b1", "1", PrefetchStore.RESOURCE_KIND_PAGE, "full", byteArrayOf(1), etag = null)
             store.put("s1", "b2", "1", PrefetchStore.RESOURCE_KIND_PAGE, "full", byteArrayOf(1), etag = null)
             store.put("s2", "b1", "1", PrefetchStore.RESOURCE_KIND_PAGE, "full", byteArrayOf(1), etag = null)
 
-            assertEquals(2, store.listByServer("s1").size)
             assertEquals(1, store.listByBook("s1", "b1").size)
-            assertTrue(store.listByServer("s2").all { it.serverId == "s2" })
+            assertTrue(store.listByBook("s2", "b1").all { it.serverId == "s2" })
         }
 
     @Test
@@ -167,8 +166,7 @@ class PrefetchStoreImplTest {
             store.put("s2", "b1", "1", PrefetchStore.RESOURCE_KIND_PAGE, "full", byteArrayOf(1), etag = null)
 
             assertEquals(2, store.deleteByServer("s1"))
-            assertTrue(store.listByServer("s1").isEmpty())
-            assertEquals(1, store.listByServer("s2").size)
+            assertEquals(listOf("s2"), store.listAll().map { it.serverId })
         }
 
     @Test
@@ -198,16 +196,121 @@ class PrefetchStoreImplTest {
             )
         }
 
+    @Test
+    fun get_repeatedHits_writeAccessTimeOnlyOncePerInterval() =
+        runTest {
+            store.put("s1", "b1", "2", PrefetchStore.RESOURCE_KIND_PAGE, "full", byteArrayOf(1), etag = null)
+            now += 60 * 60 * 1000L
+
+            repeat(100) { store.get("s1", "b1", "2", "full") }
+
+            assertEquals(1, dao.touchCalls)
+        }
+
+    @Test
+    fun sumBytes_tracksChanges_withoutRescanningIndex() =
+        runTest {
+            val kind = PrefetchStore.RESOURCE_KIND_PAGE
+            store.put("s1", "b1", "1", kind, "full", ByteArray(10), etag = null)
+            store.put("s1", "b1", "1", kind, "full", ByteArray(4), etag = null)
+            store.put("s1", "b1", "2", kind, "full", ByteArray(5), etag = null)
+            store.delete("s1", "b1", "2", "full")
+
+            assertEquals(4L, store.sumBytes())
+            assertEquals(1, dao.sumCalls)
+
+            store.deleteByServer("s1")
+            assertEquals(0L, store.sumBytes())
+        }
+
+    @Test
+    fun put_indexFailure_leavesNoOrphanFile_andKeepsTotalAccurate() =
+        runTest {
+            store.put("s1", "b1", "1", PrefetchStore.RESOURCE_KIND_PAGE, "full", ByteArray(3), etag = null)
+            dao.upsertFailure = IllegalStateException("server was deleted")
+
+            runCatching {
+                store.put("s1", "b1", "2", PrefetchStore.RESOURCE_KIND_PAGE, "full", ByteArray(9), etag = null)
+            }
+
+            assertEquals(listOf("1_full"), filesIn("prefetch"))
+            assertEquals(3L, store.sumBytes())
+        }
+
+    @Test
+    fun put_interruptedSource_leavesNoPartialFile() =
+        runTest {
+            val broken =
+                object : okio.ForwardingSource(okio.Buffer().write(ByteArray(200_000))) {
+                    private var reads = 0
+
+                    override fun read(
+                        sink: okio.Buffer,
+                        byteCount: Long,
+                    ): Long = if (reads++ == 2) throw java.io.IOException("reset") else super.read(sink, byteCount)
+                }
+
+            val result =
+                runCatching {
+                    store.put("s1", "b1", "1", PrefetchStore.RESOURCE_KIND_PAGE, "full", broken, etag = null)
+                }
+
+            assertTrue(result.isFailure)
+            assertTrue(filesIn("prefetch").isEmpty())
+            assertTrue(dao.all().isEmpty())
+        }
+
+    @Test
+    fun put_pathEscapingCacheDirectory_isRejected() =
+        runTest {
+            val result =
+                runCatching {
+                    store.put(
+                        "s1",
+                        "b1",
+                        "../../../evil",
+                        PrefetchStore.RESOURCE_KIND_HTML,
+                        "full",
+                        byteArrayOf(1),
+                        etag = null,
+                    )
+                }
+
+            assertTrue(result.exceptionOrNull() is java.io.IOException)
+            assertEquals(listOf("prefetch"), tempFolder.root.list()?.toList())
+        }
+
+    @Test
+    fun deleteByServer_removesFilesEvenWhenIndexIsAlreadyGone() =
+        runTest {
+            store.put("s1", "b1", "1", PrefetchStore.RESOURCE_KIND_PAGE, "full", byteArrayOf(1), etag = null)
+            dao.deleteByServer("s1")
+
+            store.deleteByServer("s1")
+
+            assertTrue(filesIn("prefetch").isEmpty())
+        }
+
+    private fun filesIn(folder: String): List<String> =
+        tempFolder.root
+            .resolve(folder)
+            .walk()
+            .filter { it.isFile }
+            .map { it.name }
+            .toList()
+
     private class FakePrefetchIndexDao : PrefetchIndexDao {
         private val rows = mutableListOf<PrefetchIndexEntity>()
+        var sumCalls = 0
+        var touchCalls = 0
+        var upsertFailure: Exception? = null
 
         fun all(): List<PrefetchIndexEntity> = rows.toList()
-
-        private fun List<PrefetchIndexEntity>.byServer(id: String) = filter { it.serverId == id }
 
         private fun keyOf(e: PrefetchIndexEntity) = "${e.serverId}|${e.bookId}|${e.resourcePath}|${e.variant}"
 
         override suspend fun upsert(entity: PrefetchIndexEntity) {
+            upsertFailure?.let { throw it }
             val key = keyOf(entity)
             rows.removeAll { keyOf(it) == key }
             rows.add(entity)
@@ -231,35 +334,60 @@ class PrefetchStoreImplTest {
             bookId: String,
         ): List<PrefetchIndexEntity> = rows.filter { it.serverId == serverId && it.bookId == bookId }
 
-        override suspend fun listByServer(serverId: String): List<PrefetchIndexEntity> = rows.byServer(serverId)
-
-        override suspend fun listAll(): List<PrefetchIndexEntity> = rows.sortedBy { it.lastAccessedAt }
-
-        override suspend fun sumBytes(): Long = rows.sumOf { it.sizeBytes }
-
-        override suspend fun deleteByKey(
+        override suspend fun sizeOf(
             serverId: String,
             bookId: String,
             resourcePath: String,
             variant: String,
-        ) {
-            rows.removeAll {
+        ): Long? = find(serverId, bookId, resourcePath, variant)?.sizeBytes
+
+        override suspend fun listExpired(
+            fetchedBefore: Long,
+            limit: Int,
+        ): List<PrefetchIndexEntity> = rows.filter { it.fetchedAt < fetchedBefore }.take(limit)
+
+        override suspend fun listOutside(
+            serverId: String,
+            bookIds: Set<String>,
+            limit: Int,
+        ): List<PrefetchIndexEntity> {
+            val outside = listAll().filterNot { it.serverId == serverId && it.bookId in bookIds }
+            return outside.take(limit)
+        }
+
+        override suspend fun listAll(): List<PrefetchIndexEntity> = rows.sortedBy { it.lastAccessedAt }
+
+        override suspend fun sumBytes(): Long {
+            sumCalls++
+            return rows.sumOf { it.sizeBytes }
+        }
+
+        override suspend fun deleteGeneration(
+            serverId: String,
+            bookId: String,
+            resourcePath: String,
+            variant: String,
+            fetchedAt: Long,
+        ): Int =
+            removeCounting {
                 it.serverId == serverId &&
                     it.bookId == bookId &&
                     it.resourcePath == resourcePath &&
-                    it.variant == variant
+                    it.variant == variant &&
+                    it.fetchedAt == fetchedAt
             }
-        }
 
         override suspend fun deleteByBook(
             serverId: String,
             bookId: String,
-        ) {
-            rows.removeAll { it.serverId == serverId && it.bookId == bookId }
-        }
+        ): Int = removeCounting { it.serverId == serverId && it.bookId == bookId }
 
-        override suspend fun deleteByServer(serverId: String) {
-            rows.removeAll { it.serverId == serverId }
+        override suspend fun deleteByServer(serverId: String): Int = removeCounting { it.serverId == serverId }
+
+        private fun removeCounting(matches: (PrefetchIndexEntity) -> Boolean): Int {
+            val before = rows.size
+            rows.removeAll(matches)
+            return before - rows.size
         }
 
         override suspend fun touchLastAccessedAt(
@@ -269,6 +397,7 @@ class PrefetchStoreImplTest {
             variant: String,
             timestamp: Long,
         ) {
+            touchCalls++
             val idx =
                 rows.indexOfFirst {
                     it.serverId == serverId &&

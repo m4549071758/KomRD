@@ -1,5 +1,6 @@
 package dev.komrd.feature.server
 
+import androidx.annotation.StringRes
 import dev.komrd.core.common.error.CertificateInfo
 import dev.komrd.core.common.error.KomgaError
 import dev.komrd.core.model.AuthMethod
@@ -36,12 +37,15 @@ data class ServerFormState(
     val apiKey: String = "",
     val username: String = "",
     val password: String = "",
-    val nameError: String? = null,
-    val urlError: String? = null,
+    @StringRes val nameError: Int? = null,
+    @StringRes val urlError: Int? = null,
     val saving: Boolean = false,
-    val saveError: String? = null,
+    @StringRes val saveError: Int? = null,
 ) {
     val isNew: Boolean get() = editingId == null
+
+    /** 平文のHTTPで、認証情報が暗号化されない。 */
+    val isCleartext: Boolean get() = baseUrl.trim().startsWith("http://", ignoreCase = true)
 }
 
 /** 接続テストの結果表示状態。 */

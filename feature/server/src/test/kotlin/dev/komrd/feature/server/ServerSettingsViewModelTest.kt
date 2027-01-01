@@ -142,7 +142,23 @@ class ServerSettingsViewModelTest {
             assertNull(settingsRepo.lastUpdate)
             val state = vm.state.value as ServerSettingsUiState.Content
             assertTrue(state.feedback is ServerSettingsFeedback.Success)
-            assertEquals("変更はありません", (state.feedback as ServerSettingsFeedback.Success).message)
+            assertEquals(ServerSettingsFeedback.Success(R.string.server_settings_no_changes), state.feedback)
+        }
+
+    @Test
+    fun onSave_blankOptionalNumber_isLeftUnchanged() =
+        runTest(dispatcher) {
+            settingsRepo.settings = DEFAULT_SETTINGS.copy(koboPort = null)
+            userRepo.user = adminUser()
+            val vm = createVm()
+            vm.bind("s1")
+            vm.onServerPortChange("")
+            vm.onTaskPoolSizeChange("16")
+            vm.onSave("s1")
+
+            assertEquals(SettingsUpdate(taskPoolSize = 16), settingsRepo.lastUpdate)
+            val state = vm.state.value as ServerSettingsUiState.Content
+            assertEquals("送っていない項目は元の値へ戻す", "8080", state.form.serverPort)
         }
 
     @Test
@@ -171,7 +187,7 @@ class ServerSettingsViewModelTest {
             assertNull(settingsRepo.lastUpdate)
             val feedback = (vm.state.value as ServerSettingsUiState.Content).feedback
             assertTrue(feedback is ServerSettingsFeedback.Failure)
-            assertEquals("管理者権限が必要です", (feedback as ServerSettingsFeedback.Failure).message)
+            assertEquals(R.string.server_settings_admin_required, (feedback as ServerSettingsFeedback.Failure).message)
         }
 
     @Test

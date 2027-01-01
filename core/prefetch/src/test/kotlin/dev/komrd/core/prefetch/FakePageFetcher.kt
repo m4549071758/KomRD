@@ -6,6 +6,8 @@ import dev.komrd.core.model.BookMediaProfile
 import dev.komrd.core.model.Server
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
+import okio.Buffer
+import okio.Source
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -54,7 +56,7 @@ class FakePageFetcher : PageFetcher {
         bookId: String,
         pageNumber: Int,
         mediaProfile: BookMediaProfile,
-    ): KomgaResult<ByteArray> {
+    ): KomgaResult<Source> {
         calls += bookId to pageNumber
         mediaProfiles += mediaProfile
         current.incrementAndGet()
@@ -63,7 +65,7 @@ class FakePageFetcher : PageFetcher {
             gate?.await()
             if (delayMillis > 0L) delay(delayMillis)
             val seq = sequences[bookId to pageNumber]
-            return seq?.removeFirstOrNull() ?: defaultResult(bookId, pageNumber)
+            return (seq?.removeFirstOrNull() ?: defaultResult(bookId, pageNumber)).asSource()
         } finally {
             current.decrementAndGet()
         }
@@ -74,3 +76,9 @@ class FakePageFetcher : PageFetcher {
         gate?.complete(Unit)
     }
 }
+
+internal fun KomgaResult<ByteArray>.asSource(): KomgaResult<Source> =
+    when (this) {
+        is KomgaResult.Success -> KomgaResult.Success(Buffer().write(value))
+        is KomgaResult.Failure -> this
+    }

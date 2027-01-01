@@ -1,7 +1,6 @@
 package dev.komrd.core.data.library
 
 import androidx.paging.Pager
-import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import dev.komrd.core.common.result.KomgaResult
 import dev.komrd.core.model.Collection
@@ -36,7 +35,7 @@ class CollectionRepositoryImpl(
         server: Server,
         collectionId: String,
     ): Flow<PagingData<Series>> =
-        Pager(config = pagingConfig()) {
+        Pager(config = komgaPagingConfig()) {
             CollectionSeriesPagingSource(
                 client = clientFactory.clientFor(server),
                 server = server,
@@ -44,10 +43,4 @@ class CollectionRepositoryImpl(
                 trustStore = trustStore,
             )
         }.flow
-
-    private fun pagingConfig() =
-        PagingConfig(
-            pageSize = LibraryRepository.PAGE_SIZE,
-            enablePlaceholders = false,
-        )
 }

@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dev.komrd.core.model.NextBook
+import dev.komrd.core.model.toBookMediaProfile
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -66,15 +67,25 @@ class DataStorePrefetchContextStore(
         private val KEY_CURRENT_PAGE = intPreferencesKey("current_page")
         private val KEY_NEXT_BOOKS = stringPreferencesKey("next_books")
 
-        /** 1行1冊の`pagesCount:bookId`。 */
+        /** 1行1冊の`pagesCount:mediaProfile:bookId`。 */
         private fun encodeNextBooks(books: List<NextBook>): String {
-            val lines = books.map { "${it.pagesCount}:${it.bookId}" }
+            val lines = books.map { "${it.pagesCount}:${it.mediaProfile.name}:${it.bookId}" }
             return lines.joinToString("\n")
         }
 
-        private fun decodeNextBooks(value: String): List<NextBook> =
-            value.lines().filter { it.isNotEmpty() }.map { line ->
-                NextBook(bookId = line.substringAfter(':'), pagesCount = line.substringBefore(':').toInt())
-            }
+        private fun decodeNextBooks(value: String): List<NextBook> {
+            val lines = value.lines().filter { it.isNotEmpty() }
+            return lines.map(::decodeNextBook)
+        }
+
+        /** `mediaProfile`を持たない旧形式`pagesCount:bookId`は画像として読む。 */
+        private fun decodeNextBook(line: String): NextBook {
+            val fields = line.split(':', limit = 3)
+            return NextBook(
+                bookId = fields.last(),
+                pagesCount = fields.first().toInt(),
+                mediaProfile = fields.getOrNull(1).takeIf { fields.size == 3 }.toBookMediaProfile(),
+            )
+        }
     }
 }

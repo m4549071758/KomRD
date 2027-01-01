@@ -2,6 +2,13 @@ package dev.komrd.core.cache
 
 import dev.komrd.core.database.dao.PrefetchIndexDao
 import dev.komrd.core.database.entity.PrefetchIndexEntity
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import okio.Source
+import okio.buffer
+import okio.sink
 import java.io.File
 import java.io.IOException
 import javax.inject.Inject
@@ -14,18 +21,23 @@ class PrefetchStoreImpl
         private val prefetchDir: File,
         private val clock: () -> Long = System::currentTimeMillis,
     ) : PrefetchStore {
+        /** 索引の変更と[totalBytes]の更新を一組にする。 */
+        private val indexLock = Mutex()
+
+        /** 保持バイト数の合計。nullなら次に必要になったとき索引から数え直す。 */
+        private var totalBytes: Long? = null
+
         override suspend fun put(
             serverId: String,
             bookId: String,
             resourcePath: String,
             resourceKind: String,
             variant: String,
-            bytes: ByteArray,
+            source: Source,
             etag: String?,
         ): PrefetchEntry {
             val file = fileFor(serverId, bookId, resourcePath, variant)
-            file.parentFile?.mkdirs()
-            replaceAtomically(file, bytes)
+            replaceAtomically(file) { temp -> copy(source, temp) }
             val now = clock()
             val entity =
                 PrefetchIndexEntity(
@@ -41,7 +53,18 @@ class PrefetchStoreImpl
                     lastAccessedAt = now,
                     etag = etag,
                 )
-            dao.upsert(entity)
+            var indexed = false
+            try {
+                changeIndex { total ->
+                    val replaced = dao.sizeOf(serverId, bookId, resourcePath, variant) ?: 0L
+                    dao.upsert(entity)
+                    total + entity.sizeBytes - replaced
+                }
+                indexed = true
+            } finally {
+                // サーバ削除と競合すると索引だけ登録できない。追跡できないファイルを残さない。
+                if (!indexed) file.delete()
+            }
             return toEntry(entity)
         }
 
@@ -51,15 +74,20 @@ class PrefetchStoreImpl
             resourcePath: String,
             variant: String,
         ): PrefetchEntry? {
-            val entity = dao.find(serverId, bookId, resourcePath, variant) ?: return null
-            return if (File(entity.filePath).exists()) {
-                val accessedAt = clock()
-                dao.touchLastAccessedAt(serverId, bookId, resourcePath, variant, accessedAt)
-                toEntry(entity).copy(lastAccessedAt = accessedAt)
-            } else {
-                dao.deleteByKey(serverId, bookId, resourcePath, variant)
-                null
+            val entity = dao.find(serverId, bookId, resourcePath, variant)
+            if (entity == null || !File(entity.filePath).exists()) {
+                entity?.let { deleteRow(it) }
+                return null
             }
+            return toEntry(entity, lastAccessedAt = touch(entity))
+        }
+
+        /** 前回から間隔が空いていれば最終アクセス時刻を更新する。記録されている時刻を返す。 */
+        private suspend fun touch(entity: PrefetchIndexEntity): Long {
+            val now = clock()
+            if (now - entity.lastAccessedAt < TOUCH_INTERVAL_MS) return entity.lastAccessedAt
+            with(entity) { dao.touchLastAccessedAt(serverId, bookId, resourcePath, variant, now) }
+            return now
         }
 
         override suspend fun listByBook(
@@ -67,11 +95,20 @@ class PrefetchStoreImpl
             bookId: String,
         ): List<PrefetchEntry> = dao.listByBook(serverId, bookId).toEntries()
 
-        override suspend fun listByServer(serverId: String) = dao.listByServer(serverId).toEntries()
-
         override suspend fun listAll() = dao.listAll().toEntries()
 
-        override suspend fun sumBytes(): Long = dao.sumBytes()
+        override suspend fun listExpired(
+            fetchedBefore: Long,
+            limit: Int,
+        ): List<PrefetchEntry> = dao.listExpired(fetchedBefore, limit).toEntries()
+
+        override suspend fun listOutside(
+            serverId: String,
+            bookIds: Set<String>,
+            limit: Int,
+        ): List<PrefetchEntry> = dao.listOutside(serverId, bookIds, limit).toEntries()
+
+        override suspend fun sumBytes(): Long = indexLock.withLock { currentTotal() }
 
         override suspend fun delete(
             serverId: String,
@@ -81,7 +118,7 @@ class PrefetchStoreImpl
         ): Boolean {
             val entity = dao.find(serverId, bookId, resourcePath, variant) ?: return false
             File(entity.filePath).delete()
-            dao.deleteByKey(serverId, bookId, resourcePath, variant)
+            deleteRow(entity)
             return true
         }
 
@@ -89,36 +126,52 @@ class PrefetchStoreImpl
             serverId: String,
             bookId: String,
         ): Int {
-            val entries = dao.listByBook(serverId, bookId)
-            for (entity in entries) {
-                File(entity.filePath).delete()
+            directoryOf(serverId, bookId).deleteRecursively()
+            return indexLock.withLock {
+                totalBytes = null
+                dao.deleteByBook(serverId, bookId)
             }
-            dao.deleteByBook(serverId, bookId)
-            return entries.size
         }
 
         override suspend fun deleteByServer(serverId: String): Int {
-            val entries = dao.listByServer(serverId)
-            for (entity in entries) {
-                File(entity.filePath).delete()
+            directoryOf(serverId).deleteRecursively()
+            return indexLock.withLock {
+                totalBytes = null
+                dao.deleteByServer(serverId)
             }
-            dao.deleteByServer(serverId)
-            return entries.size
         }
 
-        /** 表示側が旧ファイルを読込中でも壊れないよう、別名で書き切ってから差し替える。 */
-        private fun replaceAtomically(
-            file: File,
-            bytes: ByteArray,
+        private suspend fun deleteRow(entity: PrefetchIndexEntity) =
+            changeIndex { total ->
+                // 取得し直しと入れ違いになった場合は、新しい行を消さない。
+                val deleted =
+                    with(entity) { dao.deleteGeneration(serverId, bookId, resourcePath, variant, fetchedAt) }
+                if (deleted > 0) total - entity.sizeBytes else total
+            }
+
+        /** [change]が失敗したら合計を捨て、次回に索引から数え直す。 */
+        private suspend fun changeIndex(change: suspend (total: Long) -> Long) =
+            indexLock.withLock {
+                val before = currentTotal()
+                totalBytes = null
+                totalBytes = change(before)
+            }
+
+        private suspend fun currentTotal(): Long = totalBytes ?: dao.sumBytes().also { totalBytes = it }
+
+        private suspend fun copy(
+            source: Source,
+            target: File,
         ) {
-            val temp = File.createTempFile("write", ".tmp", file.parentFile)
-            try {
-                temp.writeBytes(bytes)
-                if (!temp.renameTo(file)) throw IOException("Failed to replace ${file.absolutePath}")
-            } finally {
-                temp.delete()
+            target.sink().buffer().use { sink ->
+                while (source.read(sink.buffer, COPY_CHUNK_BYTES) != -1L) {
+                    currentCoroutineContext().ensureActive()
+                    sink.emitCompleteSegments()
+                }
             }
         }
+
+        private fun directoryOf(vararg segments: String): File = contained(segments.fold(prefetchDir, ::File))
 
         private fun fileFor(
             serverId: String,
@@ -126,11 +179,22 @@ class PrefetchStoreImpl
             resourcePath: String,
             variant: String,
         ): File {
-            val base = File(File(prefetchDir.resolve(serverId), bookId), resourcePath)
-            return File(base.parentFile, "${base.name}_$variant")
+            val base = File(directoryOf(serverId, bookId), resourcePath)
+            return contained(File(base.parentFile, "${base.name}_$variant"))
         }
 
-        private fun toEntry(entity: PrefetchIndexEntity): PrefetchEntry =
+        /** EPUB内のパスはサーバ由来のため、`..`で保存先の外へ出るものを拒む。 */
+        private fun contained(file: File): File {
+            if (!file.canonicalPath.startsWith(prefetchDir.canonicalPath + File.separator)) {
+                throw IOException("Resource path escapes the cache directory: $file")
+            }
+            return file
+        }
+
+        private fun toEntry(
+            entity: PrefetchIndexEntity,
+            lastAccessedAt: Long = entity.lastAccessedAt,
+        ): PrefetchEntry =
             PrefetchEntry(
                 serverId = entity.serverId,
                 bookId = entity.bookId,
@@ -140,10 +204,17 @@ class PrefetchStoreImpl
                 file = File(entity.filePath),
                 sizeBytes = entity.sizeBytes,
                 fetchedAt = entity.fetchedAt,
-                lastAccessedAt = entity.lastAccessedAt,
+                lastAccessedAt = lastAccessedAt,
                 etag = entity.etag,
                 pageNumber = entity.pageNumber,
             )
 
-        private fun List<PrefetchIndexEntity>.toEntries(): List<PrefetchEntry> = map(::toEntry)
+        private fun List<PrefetchIndexEntity>.toEntries(): List<PrefetchEntry> = map { toEntry(it) }
+
+        private companion object {
+            const val COPY_CHUNK_BYTES = 64L * 1024
+
+            /** 破棄順を大きく狂わせずに、再表示のたびのDB書き込みを避ける間隔。 */
+            const val TOUCH_INTERVAL_MS = 10L * 60 * 1000
+        }
     }

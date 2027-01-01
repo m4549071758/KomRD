@@ -8,11 +8,13 @@ class KomgaAuthInterceptor(
     private val serverId: String,
     private val auth: AuthMethod,
     private val sessionStore: SessionStore,
+    private val origin: ServerOrigin,
 ) : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
+        val request = chain.request()
+        if (!origin.contains(request.url)) return chain.proceed(request)
         val authenticatedRequest =
-            chain
-                .request()
+            request
                 .newBuilder()
                 .applyAuth()
                 .build()
@@ -38,7 +40,7 @@ class KomgaAuthInterceptor(
         }
 
     private fun captureBasicSessionToken(response: Response) {
-        if (auth !is AuthMethod.Basic) return
+        if (auth !is AuthMethod.Basic || !origin.contains(response.request.url)) return
 
         val token =
             response

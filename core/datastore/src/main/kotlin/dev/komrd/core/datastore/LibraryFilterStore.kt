@@ -13,15 +13,20 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
 interface LibraryFilterStore {
-    /** Library ID → (sort, readStatusFilter) の Flow。Library 未登録時は既定値を返す。 */
-    fun filters(libraryId: String): Flow<LibraryFilters>
+    /** サーバとLibraryの組ごとの (sort, readStatusFilter)。未登録時は既定値を返す。 */
+    fun filters(
+        serverId: String,
+        libraryId: String,
+    ): Flow<LibraryFilters>
 
     suspend fun setSort(
+        serverId: String,
         libraryId: String,
         sort: SeriesSort,
     )
 
     suspend fun setReadStatusFilter(
+        serverId: String,
         libraryId: String,
         filter: ReadStatusFilter,
     )
@@ -37,7 +42,10 @@ data class LibraryFilters(
     }
 }
 
-/** Preferences DataStore による実装。Library ID ごとにキーを分けて保存する。 */
+/**
+ * Preferences DataStore による実装。サーバとLibraryの組ごとにキーを分けて保存する。
+ * Library ID だけをキーにした旧形式の値は、新しいキーへ保存されるまで初期値として使う。
+ */
 class DataStoreLibraryFilterStore(
     private val context: Context,
     private val dataStoreName: String = DEFAULT_NAME,
@@ -45,37 +53,52 @@ class DataStoreLibraryFilterStore(
     private val dataStore: DataStore<Preferences> =
         PreferenceDataStoreFactory.create(produceFile = { context.preferencesDataStoreFile(dataStoreName) })
 
-    override fun filters(libraryId: String): Flow<LibraryFilters> =
+    override fun filters(
+        serverId: String,
+        libraryId: String,
+    ): Flow<LibraryFilters> =
         dataStore.data
             .map { prefs ->
                 val sort =
-                    prefs[sortKey(libraryId)]?.let { name ->
+                    (prefs[sortKey(serverId, libraryId)] ?: prefs[legacySortKey(libraryId)])?.let { name ->
                         SeriesSort.entries.firstOrNull { it.name == name }
                     } ?: SeriesSort.TITLE_ASC
                 val filter =
-                    prefs[filterKey(libraryId)]?.let { name ->
+                    (prefs[filterKey(serverId, libraryId)] ?: prefs[legacyFilterKey(libraryId)])?.let { name ->
                         ReadStatusFilter.entries.firstOrNull { it.name == name }
                     } ?: ReadStatusFilter.ALL
                 LibraryFilters(sort, filter)
             }.catchDataStoreError(default = LibraryFilters.DEFAULT)
 
     override suspend fun setSort(
+        serverId: String,
         libraryId: String,
         sort: SeriesSort,
     ) {
-        dataStore.edit { prefs -> prefs[sortKey(libraryId)] = sort.name }
+        dataStore.edit { prefs -> prefs[sortKey(serverId, libraryId)] = sort.name }
     }
 
     override suspend fun setReadStatusFilter(
+        serverId: String,
         libraryId: String,
         filter: ReadStatusFilter,
     ) {
-        dataStore.edit { prefs -> prefs[filterKey(libraryId)] = filter.name }
+        dataStore.edit { prefs -> prefs[filterKey(serverId, libraryId)] = filter.name }
     }
 
-    private fun sortKey(libraryId: String) = stringPreferencesKey("sort_$libraryId")
+    private fun sortKey(
+        serverId: String,
+        libraryId: String,
+    ) = stringPreferencesKey("sort_$serverId/$libraryId")
 
-    private fun filterKey(libraryId: String) = stringPreferencesKey("filter_$libraryId")
+    private fun filterKey(
+        serverId: String,
+        libraryId: String,
+    ) = stringPreferencesKey("filter_$serverId/$libraryId")
+
+    private fun legacySortKey(libraryId: String) = stringPreferencesKey("sort_$libraryId")
+
+    private fun legacyFilterKey(libraryId: String) = stringPreferencesKey("filter_$libraryId")
 
     private companion object {
         const val DEFAULT_NAME = "komrd_library_filter"

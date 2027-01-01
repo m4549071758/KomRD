@@ -60,4 +60,15 @@
     <string name="trust_dialog_validity_period">有効期間: %1$s - %2$s</string>
     <string name="trust_dialog_confirm_button">信頼してピン留め</string>
     <string name="trust_dialog_dismiss_button">キャンセル</string>
+    <string name="server_form_error_name_required">名前を入力してください</string>
+    <string name="server_form_error_url_required">URLを入力してください</string>
+    <string name="server_form_error_url_scheme">http(s):// で始まるURLを入力してください</string>
+    <string name="server_form_error_url_invalid">URLの形式が正しくありません</string>
+    <string name="server_form_error_save_failed">保存に失敗しました</string>
+    <string name="server_form_cleartext_warning">http://は暗号化されません。同じネットワークの第三者に認証情報を読まれる可能性があります。</string>
+    <string name="server_unpin_menu_item">証明書のピン留めを解除</string>
+    <string name="server_settings_admin_required">管理者権限が必要です</string>
+    <string name="server_settings_invalid_number">数値項目の形式が不正です</string>
+    <string name="server_settings_no_changes">変更はありません</string>
+    <string name="server_settings_saved">保存しました</string>
 </resources>

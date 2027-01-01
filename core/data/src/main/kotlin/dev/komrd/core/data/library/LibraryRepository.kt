@@ -1,7 +1,6 @@
 package dev.komrd.core.data.library
 
 import androidx.paging.Pager
-import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import dev.komrd.core.common.result.KomgaResult
 import dev.komrd.core.model.Book
@@ -66,7 +65,7 @@ class LibraryRepositoryImpl(
         sort: List<String>,
         readStatusFilter: ReadStatusFilter,
     ): Flow<PagingData<Series>> =
-        Pager(config = pagingConfig()) {
+        Pager(config = komgaPagingConfig()) {
             SeriesPagingSource(
                 client = clientFactory.clientFor(server),
                 server = server,
@@ -82,7 +81,7 @@ class LibraryRepositoryImpl(
         seriesId: String,
         sort: List<String>,
     ): Flow<PagingData<Book>> =
-        Pager(config = pagingConfig()) {
+        Pager(config = komgaPagingConfig()) {
             BookPagingSource(
                 client = clientFactory.clientFor(server),
                 server = server,
@@ -97,7 +96,7 @@ class LibraryRepositoryImpl(
         readStatus: String,
         sort: List<String>,
     ): Flow<PagingData<Book>> =
-        Pager(config = pagingConfig()) {
+        Pager(config = komgaPagingConfig()) {
             ReadStatusBookPagingSource(
                 client = clientFactory.clientFor(server),
                 server = server,
@@ -106,10 +105,4 @@ class LibraryRepositoryImpl(
                 trustStore = trustStore,
             )
         }.flow
-
-    private fun pagingConfig() =
-        PagingConfig(
-            pageSize = LibraryRepository.PAGE_SIZE,
-            enablePlaceholders = false,
-        )
 }

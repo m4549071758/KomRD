@@ -1,5 +1,6 @@
 package dev.komrd.feature.server
 
+import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -38,11 +39,13 @@ sealed interface ServerSettingsUiState {
 
 sealed interface ServerSettingsFeedback {
     data class Success(
-        val message: String,
+        @StringRes val message: Int,
     ) : ServerSettingsFeedback
 
+    /** [detail]はサーバや通信が返した詳細。 */
     data class Failure(
-        val message: String,
+        @StringRes val message: Int,
+        val detail: String? = null,
     ) : ServerSettingsFeedback
 }
 
@@ -126,17 +129,17 @@ class ServerSettingsViewModel
         fun onSave(serverId: String) {
             val content = _state.value as? ServerSettingsUiState.Content ?: return
             if (!content.isAdmin) {
-                updateContent { it.copy(feedback = ServerSettingsFeedback.Failure("管理者権限が必要です")) }
+                showFeedback(ServerSettingsFeedback.Failure(R.string.server_settings_admin_required))
                 return
             }
             val parsed =
                 parseForm(content.form) ?: run {
-                    updateContent { it.copy(feedback = ServerSettingsFeedback.Failure("数値項目の形式が不正です")) }
+                    showFeedback(ServerSettingsFeedback.Failure(R.string.server_settings_invalid_number))
                     return
                 }
             val update = SettingsUpdate.diff(content.original, parsed)
             if (update.isEmpty) {
-                updateContent { it.copy(feedback = ServerSettingsFeedback.Success("変更はありません")) }
+                showFeedback(ServerSettingsFeedback.Success(R.string.server_settings_no_changes))
                 return
             }
             viewModelScope.launch {
@@ -144,11 +147,13 @@ class ServerSettingsViewModel
                 when (val result = settingsRepository.update(serverId, update)) {
                     is KomgaResult.Success -> {
                         // 保存後はoriginalを最新へ更新し、次回差分の基準をリセットする
+                        val saved = content.original.updatedBy(parsed)
                         updateContent {
                             it.copy(
-                                original = parsed,
+                                original = saved,
+                                form = saved.toForm(),
                                 saving = false,
-                                feedback = ServerSettingsFeedback.Success("保存しました"),
+                                feedback = ServerSettingsFeedback.Success(R.string.server_settings_saved),
                             )
                         }
                     }
@@ -156,7 +161,11 @@ class ServerSettingsViewModel
                         updateContent {
                             it.copy(
                                 saving = false,
-                                feedback = ServerSettingsFeedback.Failure(result.error.message),
+                                feedback =
+                                    ServerSettingsFeedback.Failure(
+                                        R.string.server_form_error_save_failed,
+                                        result.error.message,
+                                    ),
                             )
                         }
                     }
@@ -164,25 +173,34 @@ class ServerSettingsViewModel
             }
         }
 
-        @Suppress("ReturnCount") // 各数値項目のparse失敗早期returnが明示的なため許容
+        /** 空欄はnull(変更しない)。入力があるのに数値でない項目があればnullを返す。 */
         private fun parseForm(form: ServerSettingsForm): ServerSettings? {
-            val taskPoolSize = form.taskPoolSize.toIntOrNull() ?: return null
-            val rememberMeDays = form.rememberMeDurationDays.toLongOrNull() ?: return null
-            val serverPort = form.serverPort.toIntOrNull() ?: return null
-            val koboPort = form.koboPort.toIntOrNull() ?: return null
+            val numbers = listOf(form.taskPoolSize, form.rememberMeDurationDays, form.serverPort, form.koboPort)
+            if (numbers.any { it.isNotBlank() && it.trim().toIntOrNull() == null }) return null
             return ServerSettings(
                 deleteEmptyCollections = form.deleteEmptyCollections,
                 deleteEmptyReadLists = form.deleteEmptyReadLists,
-                taskPoolSize = taskPoolSize,
-                rememberMeDurationDays = rememberMeDays,
+                taskPoolSize = form.taskPoolSize.trim().toIntOrNull(),
+                rememberMeDurationDays = form.rememberMeDurationDays.trim().toLongOrNull(),
                 renewRememberMeKey = form.renewRememberMeKey,
-                koboPort = koboPort,
+                koboPort = form.koboPort.trim().toIntOrNull(),
                 koboProxy = form.koboProxy,
                 thumbnailSize = form.thumbnailSize.ifBlank { null },
-                serverPort = serverPort,
+                serverPort = form.serverPort.trim().toIntOrNull(),
                 serverContextPath = form.serverContextPath.ifBlank { null },
             )
         }
+
+        /** 空欄(null)だった項目は、送信していないため元の値を残す。 */
+        private fun ServerSettings.updatedBy(sent: ServerSettings): ServerSettings =
+            sent.copy(
+                taskPoolSize = sent.taskPoolSize ?: taskPoolSize,
+                rememberMeDurationDays = sent.rememberMeDurationDays ?: rememberMeDurationDays,
+                koboPort = sent.koboPort ?: koboPort,
+                thumbnailSize = sent.thumbnailSize ?: thumbnailSize,
+                serverPort = sent.serverPort ?: serverPort,
+                serverContextPath = sent.serverContextPath ?: serverContextPath,
+            )
 
         private fun ServerSettings.toForm(): ServerSettingsForm =
             ServerSettingsForm(
@@ -197,6 +215,8 @@ class ServerSettingsViewModel
                 koboPort = koboPort?.toString().orEmpty(),
                 koboProxy = koboProxy ?: false,
             )
+
+        private fun showFeedback(feedback: ServerSettingsFeedback) = updateContent { it.copy(feedback = feedback) }
 
         private fun updateForm(transform: (ServerSettingsForm) -> ServerSettingsForm) {
             updateContent { content -> content.copy(form = transform(content.form)) }

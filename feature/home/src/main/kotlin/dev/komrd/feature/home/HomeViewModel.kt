@@ -15,6 +15,7 @@ import dev.komrd.core.model.Server
 import dev.komrd.feature.library.GetServerLibraryGroupsUseCase
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -42,6 +43,7 @@ class HomeViewModel
         private val getServerLibraryGroups: GetServerLibraryGroupsUseCase,
     ) : ViewModel() {
         private val selection = MutableStateFlow<Server?>(null)
+        private val libraryRefreshes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
         private val mutableState = MutableStateFlow(HomeUiState())
         val uiState: StateFlow<HomeUiState> = mutableState.asStateFlow()
@@ -76,7 +78,7 @@ class HomeViewModel
             }
             // refresh とは独立に更新し、serverGroups は mutableState.copy で保持する。
             viewModelScope.launch {
-                getServerLibraryGroups().collectLatest { groups ->
+                getServerLibraryGroups(libraryRefreshes).collectLatest { groups ->
                     mutableState.update { it.copy(serverGroups = groups) }
                 }
             }
@@ -102,6 +104,11 @@ class HomeViewModel
             mutableState.update {
                 it.copy(loading = false, noServer = false, servers = servers, selectedServer = selected)
             }
+        }
+
+        /** 前面に戻ったとき、ライブラリ一覧を取得できていないサーバがあれば取り直す。 */
+        fun onResume() {
+            if (mutableState.value.serverGroups.any { it.error != null }) libraryRefreshes.tryEmit(Unit)
         }
 
         /** サーバセレクタからの切替。選択サーバを有効化する。 */

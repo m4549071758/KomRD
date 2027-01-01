@@ -10,6 +10,7 @@ import dev.komrd.core.database.mapper.toDomain
 import dev.komrd.core.database.mapper.toEntity
 import dev.komrd.core.model.ConnectionResult
 import dev.komrd.core.model.Server
+import dev.komrd.core.model.hasSameAccountAs
 import dev.komrd.core.network.KomgaClientFactory
 import dev.komrd.core.network.tls.ServerTrustStore
 import kotlinx.coroutines.Dispatchers
@@ -18,6 +19,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import java.security.cert.X509Certificate
 
+@Suppress("TooManyFunctions")
 interface ServerRepository {
     val servers: Flow<List<Server>>
 
@@ -46,6 +48,12 @@ interface ServerRepository {
         newFingerprint: String,
     ): Boolean
 
+    /** 証明書をピン留め済みか。 */
+    fun hasPinnedCertificate(serverId: String): Boolean
+
+    /** ピン留めを解除し、通常の証明書検証に戻す。 */
+    suspend fun unpinCertificate(serverId: String)
+
     fun certificateInfoOf(error: KomgaError): CertificateInfo?
 }
 
@@ -56,12 +64,14 @@ interface ServerRepository {
  * - [verifyConnection]/[pinCertificate]/[pinCustomCa]で接続・ピン留め後に[invalidate]し、
  *   旧OkHttpにピン未反映が残らないようにする（計画リスク4）。
  */
+@Suppress("LongParameterList", "TooManyFunctions")
 class ServerRepositoryImpl(
     private val serversDao: ServersDao,
     private val cipher: SecretCipher,
     private val clientFactory: KomgaClientFactory,
     private val trustStore: ServerTrustStore,
     private val invalidateImageLoaders: (serverId: String) -> Unit = {},
+    private val stopPrefetch: suspend (serverId: String) -> Unit = {},
     private val purgeCachedPages: suspend (serverId: String) -> Unit = {},
     private val clock: () -> Long = System::currentTimeMillis,
 ) : ServerRepository {
@@ -89,18 +99,24 @@ class ServerRepositoryImpl(
         val existing =
             serversDao.findById(server.id)
                 ?: throw NoSuchElementException("Server ${server.id} not found")
+        // 復号できない行は接続先を比べられないため、変わったものとして扱う。
+        val sameAccount = runCatching { existing.toDomain(cipher) }.getOrNull()?.hasSameAccountAs(server) == true
+        if (!sameAccount) stopPrefetch(server.id)
         serversDao.upsert(server.toEntity(cipher, createdAt = existing.createdAt))
         clientFactory.invalidate(server.id)
         invalidateImageLoaders(server.id)
+        // 変更先に同じIDのBookがあると、変更前のページを表示してしまう。しおりと未送信の進捗は残す。
+        if (!sameAccount) purgeCachedPages(server.id)
     }
 
     override suspend fun delete(id: String) {
-        // 索引は外部キーで連動削除されるため、ファイルの場所が分かるうちに実体を消す。
-        purgeCachedPages(id)
+        stopPrefetch(id)
         serversDao.deleteById(id)
         trustStore.clear(id)
         clientFactory.invalidate(id)
         invalidateImageLoaders(id)
+        // 先に消すと、消した後に保存されたファイルが残る。サーバの行が無ければ新たな登録は失敗する。
+        purgeCachedPages(id)
     }
 
     override suspend fun verifyConnection(server: Server): KomgaResult<ConnectionResult> {
@@ -137,6 +153,18 @@ class ServerRepositoryImpl(
     ): Boolean {
         val existing = trustStore.pinnedCertificateFingerprints(serverId)
         return existing.isNotEmpty() && newFingerprint !in existing
+    }
+
+    override fun hasPinnedCertificate(serverId: String): Boolean {
+        val fingerprints = trustStore.pinnedCertificateFingerprints(serverId)
+        return fingerprints.isNotEmpty()
+    }
+
+    override suspend fun unpinCertificate(serverId: String) {
+        trustStore.load(serverId)
+        trustStore.replacePins(serverId, emptySet())
+        clientFactory.invalidate(serverId)
+        invalidateImageLoaders(serverId)
     }
 
     override fun certificateInfoOf(error: KomgaError): CertificateInfo? {

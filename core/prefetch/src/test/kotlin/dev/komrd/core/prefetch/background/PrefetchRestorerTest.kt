@@ -55,6 +55,24 @@ class PrefetchRestorerTest {
                     FakeServerRepository(mapOf("s1" to server)),
                     FakeReaderRepository(KomgaResult.Success(book("b1"))),
                     controller,
+                    FakePrefetchSettingsStore(),
+                )
+
+            assertFalse(restorer.restore())
+            assertNull(controller.lastStart)
+        }
+
+    @Test
+    fun restore_whenPrefetchDisabled_doesNotStart() =
+        runTest {
+            val controller = FakePrefetchController()
+            val restorer =
+                PrefetchRestorer(
+                    FakePrefetchContextStore(PrefetchContext("s1", "b1", 3, emptyList())),
+                    FakeServerRepository(mapOf("s1" to server)),
+                    FakeReaderRepository(KomgaResult.Success(book("b1"))),
+                    controller,
+                    FakePrefetchSettingsStore(enabled = false),
                 )
 
             assertFalse(restorer.restore())
@@ -72,6 +90,7 @@ class PrefetchRestorerTest {
                     FakeServerRepository(mapOf()), // server無し
                     FakeReaderRepository(KomgaResult.Success(book("b1"))),
                     controller,
+                    FakePrefetchSettingsStore(),
                 )
 
             assertFalse(restorer.restore())
@@ -89,6 +108,7 @@ class PrefetchRestorerTest {
                     FakeServerRepository(mapOf("s1" to server)),
                     FakeReaderRepository(KomgaResult.Failure(KomgaError.Network("net"))),
                     controller,
+                    FakePrefetchSettingsStore(),
                 )
 
             assertFalse(restorer.restore())
@@ -109,6 +129,7 @@ class PrefetchRestorerTest {
                     FakeServerRepository(mapOf("s1" to server)),
                     FakeReaderRepository(KomgaResult.Success(book("b1"))),
                     controller,
+                    FakePrefetchSettingsStore(),
                 )
 
             assertTrue(restorer.restore())

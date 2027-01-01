@@ -11,12 +11,27 @@ import dev.komrd.core.network.KomgaClient
 import dev.komrd.core.network.KomgaClientFactory
 import dev.komrd.core.network.dto.BookDto
 import dev.komrd.core.network.tls.ServerTrustStore
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 
 interface ReaderRepository {
     suspend fun loadBook(
         server: Server,
         bookId: String,
     ): KomgaResult<BookDetail>
+
+    /**
+     * 寸法の無いページを、[fromIndex]に近い先の方から調べ、進むたびに全ページを流す。
+     * 画像の取得を伴うため、本を開いた後に裏で使う。欠落が無ければ何も流さない。
+     */
+    fun resolveDimensions(
+        server: Server,
+        book: BookDetail,
+        fromIndex: Int,
+    ): Flow<List<BookPage>>
 }
 
 class ReaderRepositoryImpl(
@@ -38,7 +53,7 @@ class ReaderRepositoryImpl(
 
     /**
      * EPUBなら`getBookPages`を呼ばず空ページで[BookDetail]構築(本文はEpubRepository経由)。
-     * 画像系(PDF/DIVINA/IMAGE)は従来通り`getBookPages`→寸法解決。
+     * 画像系(PDF/DIVINA/IMAGE)は`getBookPages`。欠けた寸法は[resolveDimensions]で後から補う。
      */
     private suspend fun loadPagesOrEmpty(
         server: Server,
@@ -64,24 +79,37 @@ class ReaderRepositoryImpl(
                         pages = pagesResult.value,
                         seriesReadingDirection = book.resolveSeriesDirection(client),
                     )
-                KomgaResult.Success(detail.copy(pages = resolveDimensions(client, bookId, detail.pages)))
+                KomgaResult.Success(detail)
             }
         }
     }
 
-    /** null寸法ページを実寸解決(非致命)。失敗時は元のページをそのまま残す。 */
-    private suspend fun resolveDimensions(
-        client: KomgaClient,
-        bookId: String,
-        pages: List<BookPage>,
-    ): List<BookPage> =
-        pages.map { page ->
-            if (page.width != null && page.height != null) {
-                page
-            } else {
-                dimensionResolver.resolve(client, bookId, page)
+    override fun resolveDimensions(
+        server: Server,
+        book: BookDetail,
+        fromIndex: Int,
+    ): Flow<List<BookPage>> =
+        flow {
+            val client = clientFactory.clientFor(server)
+            val pages = book.pages.toMutableList()
+            val missing =
+                (pages.indices.drop(fromIndex) + pages.indices.take(fromIndex).reversed())
+                    .filter { pages[it].width == null || pages[it].height == null }
+            for (indices in missing.chunked(DIMENSION_PARALLELISM)) {
+                val resolved =
+                    coroutineScope {
+                        indices.map { async { dimensionResolver.resolve(client, book, pages[it]) } }.awaitAll()
+                    }
+                // 圏外などで1件も調べられなければ、残りも同じ結果になる。
+                if (resolved.all { it.width == null }) return@flow
+                indices.zip(resolved).forEach { (index, page) -> pages[index] = page }
+                emit(pages.toList())
             }
         }
+
+    private companion object {
+        const val DIMENSION_PARALLELISM = 2
+    }
 }
 
 /** SeriesのreadingDirection(決定階層 ②)をbest-effortで取得。失敗時はnull。 */

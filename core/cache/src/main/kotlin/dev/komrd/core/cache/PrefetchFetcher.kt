@@ -8,85 +8,63 @@ import coil3.fetch.Fetcher
 import coil3.fetch.SourceFetchResult
 import coil3.key.Keyer
 import coil3.request.Options
+import dev.komrd.core.common.error.KomgaError
+import dev.komrd.core.common.result.KomgaResult
 import dev.komrd.core.model.BookPageImage
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.Request
 import okio.FileSystem
 import okio.Path.Companion.toOkioPath
+import okio.Source
 import java.io.File
 import java.io.IOException
 
 class PrefetchFetcherFactory(
     private val callFactory: Call.Factory,
-    private val store: PrefetchStore,
-    private val fetchLocks: ResourceFetchLocks,
+    private val cache: ResourceCache,
+    private val trimmer: DisplayCacheTrimmer,
 ) : Fetcher.Factory<BookPageImage> {
     override fun create(
         data: BookPageImage,
         options: Options,
         imageLoader: ImageLoader,
-    ): Fetcher = PrefetchFetcher(data, callFactory, store, fetchLocks)
+    ): Fetcher = PrefetchFetcher(data, callFactory, cache, trimmer)
 }
 
 internal class PrefetchFetcher(
     private val data: BookPageImage,
     private val callFactory: Call.Factory,
-    private val store: PrefetchStore,
-    private val fetchLocks: ResourceFetchLocks,
+    private val cache: ResourceCache,
+    private val trimmer: DisplayCacheTrimmer,
 ) : Fetcher {
-    private val resourcePath = data.pageNumber.toString()
-
-    override suspend fun fetch(): FetchResult =
-        loadCached()
-            ?: fetchLocks.withLock(data.serverId, data.bookId, resourcePath, data.variant) {
-                // ロック待ちの間に先読み側が保存し終えている場合がある。
-                loadCached() ?: download()
+    override suspend fun fetch(): FetchResult {
+        val key =
+            ResourceKey(
+                serverId = data.serverId,
+                bookId = data.bookId,
+                resourcePath = data.pageNumber.toString(),
+                resourceKind = PrefetchStore.RESOURCE_KIND_PAGE,
+                variant = data.variant,
+            )
+        val page =
+            when (val result = cache.getOrFetch(key) { openPage() }) {
+                is KomgaResult.Success -> result.value
+                is KomgaResult.Failure -> throw IOException("Page fetch failed: ${result.error.message}")
             }
-
-    private suspend fun loadCached(): FetchResult? =
-        withContext(Dispatchers.IO) {
-            store.get(data.serverId, data.bookId, resourcePath, data.variant)?.let { cached ->
-                SourceFetchResult(
-                    source = ImageSource(cached.file.toOkioPath(), FileSystem.SYSTEM),
-                    mimeType = sniffFileMime(cached.file),
-                    dataSource = DataSource.DISK,
-                )
-            }
-        }
-
-    private suspend fun download(): FetchResult {
-        val bytes = fetchFromNetwork()
-        val entry =
-            withContext(Dispatchers.IO) {
-                store.put(
-                    serverId = data.serverId,
-                    bookId = data.bookId,
-                    resourcePath = resourcePath,
-                    resourceKind = PrefetchStore.RESOURCE_KIND_PAGE,
-                    variant = data.variant,
-                    bytes = bytes,
-                    etag = null,
-                )
-            }
+        if (!page.fromCache) trimmer.onDisplayed(data.serverId, data.bookId, data.pageNumber)
         return SourceFetchResult(
-            source = ImageSource(entry.file.toOkioPath(), FileSystem.SYSTEM),
-            mimeType = sniffImageMime(bytes),
-            dataSource = DataSource.NETWORK,
+            source = ImageSource(page.file.toOkioPath(), FileSystem.SYSTEM),
+            mimeType = sniffFileMime(page.file),
+            dataSource = if (page.fromCache) DataSource.DISK else DataSource.NETWORK,
         )
     }
 
-    private suspend fun fetchFromNetwork(): ByteArray =
-        withContext(Dispatchers.IO) {
-            val response = callFactory.newCall(Request.Builder().url(data.url).build()).execute()
-            response.use {
-                if (!it.isSuccessful) {
-                    throw IOException("Page fetch failed: ${it.code}")
-                }
-                it.body?.bytes() ?: throw IOException("Empty page body")
-            }
-        }
+    private fun openPage(): KomgaResult<Source> {
+        val response = callFactory.newCall(Request.Builder().url(data.url).build()).execute()
+        if (response.isSuccessful) return KomgaResult.Success(response.body.source())
+        response.close()
+        return KomgaResult.Failure(KomgaError.Http(response.code, "HTTP ${response.code}"))
+    }
 }
 
 class PrefetchKeyer : Keyer<BookPageImage> {

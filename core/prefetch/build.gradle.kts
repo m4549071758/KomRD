@@ -8,7 +8,7 @@ android {
 }
 
 dependencies {
-    implementation(project(":core:cache"))
+    api(project(":core:cache"))
     implementation(project(":core:common"))
     implementation(project(":core:data"))
     implementation(project(":core:datastore"))

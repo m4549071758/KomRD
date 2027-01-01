@@ -24,6 +24,7 @@ import dev.komrd.core.prefetch.PrefetchContextStore
 import dev.komrd.core.prefetch.PrefetchController
 import dev.komrd.core.prefetch.PrefetchState
 import dev.komrd.core.prefetch.di.ApplicationScope
+import dev.komrd.core.sync.PendingPage
 import dev.komrd.core.sync.ReadProgressSyncEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -32,8 +33,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
@@ -120,6 +123,7 @@ class ReaderViewModel
         private var loadedBook: BookDetail? = null
 
         private var prefetchStateJob: Job? = null
+        private var dimensionsJob: Job? = null
 
         // 進捗同期のsettleキュー。ユーザ操作でsetCurrentPageされた位置のみ入り、debounce後に同期。
         private val settleFlow = MutableStateFlow<VisiblePages?>(null)
@@ -264,6 +268,7 @@ class ReaderViewModel
             bookId: String,
             readListId: String? = null,
         ) {
+            dimensionsJob?.cancel()
             uiStateFlow.value = ReaderUiState.Loading
             viewModelScope.launch {
                 val server = serverRepository.byId(serverId)
@@ -271,16 +276,23 @@ class ReaderViewModel
                     uiStateFlow.value = ReaderUiState.Error(KomgaError.Unknown("Server $serverId not found"))
                     return@launch
                 }
-                // 未送信の進捗を先に送り、サーバから読み取る再開位置を最新にする。
-                readProgressSyncEngine.flushPending(server)
+                // この本の未送信の進捗を先に送り、サーバから読み取る再開位置を最新にする。
+                val unsent = readProgressSyncEngine.flushBook(server, bookId)
+                // 他の本の分は読書の開始を待たせない。
+                applicationScope.launch { readProgressSyncEngine.flushPending(server) }
                 when (val result = readerRepository.loadBook(server, bookId)) {
                     is KomgaResult.Success -> {
+                        if (result.value.pages.isEmpty()) {
+                            val error = KomgaError.Unknown("Book $bookId has no readable pages")
+                            uiStateFlow.value = ReaderUiState.Error(error)
+                            return@launch
+                        }
                         loadedBook = result.value
                         val globalDefault = readingDirectionStore.readingDirection.first()
                         val direction = result.value.readingDirection ?: globalDefault
                         val initialPage =
                             result.value.pages
-                                .indexOfFirst { it.number == result.value.lastReadPage }
+                                .indexOfFirst { it.number == resumePage(result.value, unsent) }
                                 .coerceAtLeast(0)
                         visiblePages = VisiblePages(initialPage, initialPage)
                         uiStateFlow.value =
@@ -290,6 +302,7 @@ class ReaderViewModel
                                 currentPage = initialPage,
                                 server = server,
                             )
+                        fillDimensions(server, result.value)
                         startPrefetch(server, result.value, readListId)
                     }
                     is KomgaResult.Failure ->
@@ -297,6 +310,40 @@ class ReaderViewModel
                 }
             }
         }
+
+        /** 送れずに残った進捗は、サーバの記録より後に読んだ位置なので優先する。 */
+        private fun resumePage(
+            book: BookDetail,
+            unsent: PendingPage?,
+        ): Int? = if (unsent != null) unsent.page.takeUnless { unsent.completed } else book.lastReadPage
+
+        /** 見開きの判定やWebtoonの高さに使う寸法を、表示を始めてから補う。使わない表示方法の間は調べない。 */
+        private fun fillDimensions(
+            server: Server,
+            book: BookDetail,
+        ) {
+            dimensionsJob?.cancel()
+            if (book.pages.all { it.width != null && it.height != null }) return
+            dimensionsJob =
+                viewModelScope.launch {
+                    val direction = uiStateFlow.filterIsInstance<ReaderUiState.Ready>().map { it.readingDirection }
+                    combine(direction, spreadModeStore.spreadMode, ::needsDimensions).first { it }
+                    readerRepository.resolveDimensions(server, book, visiblePages.first).collect { pages ->
+                        val current = uiStateFlow.value as? ReaderUiState.Ready ?: return@collect
+                        uiStateFlow.value = current.copy(book = current.book.copy(pages = pages))
+                    }
+                }
+        }
+
+        private fun needsDimensions(
+            direction: ReadingDirection,
+            spreadMode: SpreadMode,
+        ): Boolean =
+            when (direction) {
+                ReadingDirection.LEFT_TO_RIGHT, ReadingDirection.RIGHT_TO_LEFT -> spreadMode != SpreadMode.OFF
+                ReadingDirection.VERTICAL -> false
+                ReadingDirection.WEBTOON -> true
+            }
 
         private suspend fun startPrefetch(
             server: Server,

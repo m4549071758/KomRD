@@ -1,9 +1,7 @@
 package dev.komrd.core.prefetch.background
 
+import android.app.Activity
 import android.app.job.JobScheduler
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleOwner
-import androidx.lifecycle.LifecycleRegistry
 import androidx.work.WorkManager
 import androidx.work.testing.WorkManagerTestInitHelper
 import dev.komrd.core.prefetch.FakePrefetchController
@@ -16,8 +14,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLooper
 
@@ -29,7 +29,7 @@ import org.robolectric.shadows.ShadowLooper
  */
 @RunWith(RobolectricTestRunner::class)
 class PrefetchBackgroundCoordinatorTest {
-    private lateinit var owner: FakeLifecycleOwner
+    private lateinit var activity: Activity
     private lateinit var coordinator: PrefetchBackgroundCoordinator
 
     @Before
@@ -37,7 +37,7 @@ class PrefetchBackgroundCoordinatorTest {
         val app = RuntimeEnvironment.getApplication()
         // WorkManager自動初期化抑制の影響を回避するため、テスト用に明示初期化。
         WorkManagerTestInitHelper.initializeTestWorkManager(app)
-        owner = FakeLifecycleOwner()
+        activity = Robolectric.buildActivity(Activity::class.java).get()
     }
 
     @After
@@ -54,10 +54,10 @@ class PrefetchBackgroundCoordinatorTest {
 
     @Test
     @Config(sdk = [34])
-    fun onStop_whileRunning_schedulesUserInitiatedJob_onApi34() {
+    fun onPause_whileRunning_schedulesUserInitiatedJob_onApi34() {
         attachCoordinator(FakePrefetchController(PrefetchState.Running(2, 5)))
 
-        coordinator.onStop(owner)
+        coordinator.onActivityPaused(activity)
         ShadowLooper.idleMainLooper()
 
         val scheduler = RuntimeEnvironment.getApplication().getSystemService(JobScheduler::class.java)
@@ -69,12 +69,12 @@ class PrefetchBackgroundCoordinatorTest {
 
     @Test
     @Config(sdk = [34])
-    fun onStart_cancelsScheduledJob_onApi34() {
+    fun onResume_cancelsScheduledJob_onApi34() {
         attachCoordinator(FakePrefetchController(PrefetchState.Running(2, 5)))
 
-        coordinator.onStop(owner)
+        coordinator.onActivityPaused(activity)
         ShadowLooper.idleMainLooper()
-        coordinator.onStart(owner)
+        coordinator.onActivityResumed(activity)
         ShadowLooper.idleMainLooper()
 
         val scheduler = RuntimeEnvironment.getApplication().getSystemService(JobScheduler::class.java)
@@ -84,10 +84,10 @@ class PrefetchBackgroundCoordinatorTest {
 
     @Test
     @Config(sdk = [33])
-    fun onStop_whileRunning_enqueuesUniqueWork_onApi33() {
+    fun onPause_whileRunning_enqueuesUniqueWork_onApi33() {
         attachCoordinator(FakePrefetchController(PrefetchState.Running(2, 5)))
 
-        coordinator.onStop(owner)
+        coordinator.onActivityPaused(activity)
         ShadowLooper.idleMainLooper()
 
         val infos =
@@ -100,12 +100,12 @@ class PrefetchBackgroundCoordinatorTest {
 
     @Test
     @Config(sdk = [33])
-    fun onStart_cancelsUniqueWork_onApi33() {
+    fun onResume_cancelsUniqueWork_onApi33() {
         attachCoordinator(FakePrefetchController(PrefetchState.Running(2, 5)))
 
-        coordinator.onStop(owner)
+        coordinator.onActivityPaused(activity)
         ShadowLooper.idleMainLooper()
-        coordinator.onStart(owner)
+        coordinator.onActivityResumed(activity)
         ShadowLooper.idleMainLooper()
 
         val infos =
@@ -122,10 +122,10 @@ class PrefetchBackgroundCoordinatorTest {
 
     @Test
     @Config(sdk = [34])
-    fun onStop_whileIdle_doesNothing() {
+    fun onPause_whileIdle_doesNothing() {
         attachCoordinator(FakePrefetchController(PrefetchState.Idle))
 
-        coordinator.onStop(owner)
+        coordinator.onActivityPaused(activity)
 
         val scheduler = RuntimeEnvironment.getApplication().getSystemService(JobScheduler::class.java)
         assertNull("Idle時はスケジュールしない", scheduler?.getPendingJob(PrefetchBackgroundCoordinator.JOB_ID))
@@ -133,18 +133,20 @@ class PrefetchBackgroundCoordinatorTest {
 
     private fun attachCoordinator(controller: FakePrefetchController) {
         coordinator = PrefetchBackgroundCoordinator(RuntimeEnvironment.getApplication(), controller)
-        // 本番では ProcessLifecycleOwner.get().lifecycle.addObserver(coordinator) で登録される。
-        owner.lifecycle.addObserver(coordinator)
     }
 
-    /** テスト用 [LifecycleOwner]。handleLifecycleEvent で STARTED/STOPPED 等を駆動する。 */
-    private class FakeLifecycleOwner : LifecycleOwner {
-        private val registry = LifecycleRegistry(this)
+    @Test
+    @Config(sdk = [34])
+    fun rejectedJob_fallsBackToWorkManager() {
+        val app = RuntimeEnvironment.getApplication()
+        shadowOf(app.getSystemService(JobScheduler::class.java)).failOnJob(PrefetchBackgroundCoordinator.JOB_ID)
+        attachCoordinator(FakePrefetchController(PrefetchState.Running(2, 5)))
 
-        override val lifecycle: Lifecycle = registry
+        coordinator.onActivityPaused(activity)
+        ShadowLooper.idleMainLooper()
 
-        fun handleLifecycleEvent(event: Lifecycle.Event) {
-            registry.handleLifecycleEvent(event)
-        }
+        val infos =
+            WorkManager.getInstance(app).getWorkInfosForUniqueWork(PrefetchBackgroundCoordinator.UNIQUE_WORK_NAME).get()
+        assertEquals(1, infos.size)
     }
 }

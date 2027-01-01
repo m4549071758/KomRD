@@ -19,6 +19,7 @@ import dev.komrd.core.model.SeriesSort
 import dev.komrd.core.model.Server
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -40,12 +41,20 @@ class LibraryViewModel
         private val activeServerStore: ActiveServerStore,
         private val libraryFilterStore: LibraryFilterStore,
         private val imageLoaders: ImageLoaderProvider,
-        savedStateHandle: SavedStateHandle,
+        private val savedStateHandle: SavedStateHandle,
     ) : ViewModel() {
-        private val initialServerId: String? = savedStateHandle.get<String>(KEY_SERVER_ID)
-        private val initialLibraryId: String? = savedStateHandle.get<String>(KEY_LIBRARY_ID)
-        private var initialArgsApplied = false
+        /**
+         * 開きたいライブラリ。遷移引数が初期値で、以後はユーザーの選択で上書きする。
+         * 一覧を取得できないうちは保持し、取得できた時点で適用する。プロセス再生成後も引き継ぐ。
+         */
+        private var requested: LibraryKey
+            get() = LibraryKey(savedStateHandle[KEY_SERVER_ID], savedStateHandle[KEY_LIBRARY_ID])
+            set(value) {
+                savedStateHandle[KEY_SERVER_ID] = value.serverId
+                savedStateHandle[KEY_LIBRARY_ID] = value.libraryId
+            }
 
+        private val refreshes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
         private val selection = MutableStateFlow<LibrarySelection?>(null)
 
         private val mutableState = MutableStateFlow(LibraryUiState())
@@ -61,8 +70,8 @@ class LibraryViewModel
                         libraryRepository.seriesPager(
                             server = sel.server,
                             libraryId = sel.libraryId,
-                            sort = sel.sort.toApiSort(),
-                            readStatusFilter = sel.readStatusFilter,
+                            sort = sel.filters.sort.toApiSort(),
+                            readStatusFilter = sel.filters.readStatusFilter,
                         )
                     }
                 }.cachedIn(viewModelScope)
@@ -70,14 +79,14 @@ class LibraryViewModel
         init {
             viewModelScope.launch {
                 combine(
-                    getServerLibraryGroups(),
+                    getServerLibraryGroups(refreshes),
                     activeServerStore.activeServerId,
                 ) { groups, activeId -> groups to activeId }
-                    .collectLatest { (groups, activeId) -> refresh(groups, activeId) }
+                    .collectLatest { (groups, activeId) -> onGroupsLoaded(groups, activeId) }
             }
         }
 
-        private suspend fun refresh(
+        private suspend fun onGroupsLoaded(
             groups: List<ServerLibraries>,
             activeId: String?,
         ) {
@@ -86,57 +95,54 @@ class LibraryViewModel
                 mutableState.value = LibraryUiState(loading = false, noServer = true)
                 return
             }
-            val current = mutableState.value
-            // 初回のみ遷移引数を優先適用し、適用後は消費してユーザ選択(current)を維持する。
-            val effectiveInitialServerId = if (!initialArgsApplied) initialServerId else null
-            val effectiveInitialLibraryId = if (!initialArgsApplied) initialLibraryId else null
-            val selectedServer =
-                groups.firstOrNull { it.server.id == effectiveInitialServerId }?.server
-                    ?: groups.firstOrNull { it.server.id == current.selectedServer?.id }?.server
-                    ?: groups.firstOrNull { it.server.id == activeId }?.server
-                    ?: groups.first().server
-            val selectedGroup = groups.first { it.server.id == selectedServer.id }
-            val selectedLibrary =
-                selectedGroup.libraries.firstOrNull { it.id == effectiveInitialLibraryId }
-                    ?: selectedGroup.libraries.firstOrNull { it.id == current.selectedLibrary?.id }
-                    ?: selectedGroup.libraries.firstOrNull()
-
-            val restoredFilters =
-                if (selectedLibrary != null) {
-                    libraryFilterStore.filters(selectedLibrary.id).first()
-                } else {
-                    LibraryFilters.DEFAULT
+            mutableState.update { it.copy(noServer = false, serverGroups = groups) }
+            val target = requested
+            val group =
+                groups.firstOrNull { it.server.id == target.serverId }
+                    ?: groups.firstOrNull { it.server.id == mutableState.value.selectedServer?.id }
+                    ?: groups.firstOrNull { it.server.id == activeId }
+                    ?: groups.first()
+            when {
+                group.libraries.isNotEmpty() -> {
+                    val library = group.libraries.firstOrNull { it.id == target.libraryId } ?: group.libraries.first()
+                    requested = LibraryKey(group.server.id, library.id)
+                    applySelection(group.server, library)
                 }
-            if (selectedLibrary != null) {
-                updateSelection(selectedServer, selectedLibrary, restoredFilters.sort, restoredFilters.readStatusFilter)
-            } else {
-                updateSelection(null, null, SeriesSort.TITLE_ASC, ReadStatusFilter.ALL)
+                group.loading -> mutableState.update { it.copy(loading = true) }
+                else -> showWithoutLibrary(group)
             }
-            initialArgsApplied = true
-            // 選択Library切替時はユーザが変更したcurrentSort/readStatusFilterを保持し、
-            val persistedSort =
-                if (current.selectedLibrary?.id == selectedLibrary?.id) {
-                    current.currentSort
-                } else {
-                    restoredFilters.sort
-                }
-            val persistedFilter =
-                if (current.selectedLibrary?.id == selectedLibrary?.id) {
-                    current.readStatusFilter
-                } else {
-                    restoredFilters.readStatusFilter
-                }
-            mutableState.value =
-                LibraryUiState(
+        }
+
+        private fun showWithoutLibrary(group: ServerLibraries) {
+            selection.value = null
+            mutableState.update {
+                it.copy(
                     loading = false,
-                    noServer = false,
-                    serverGroups = groups,
-                    selectedServer = selectedServer,
-                    selectedLibrary = selectedLibrary,
-                    selectedServerError = selectedGroup.error,
-                    currentSort = persistedSort,
-                    readStatusFilter = persistedFilter,
+                    selectedServer = group.server,
+                    selectedLibrary = null,
+                    selectedServerError = group.error,
                 )
+            }
+        }
+
+        /** 保存済みのソート/フィルタを読み込んで表示を切り替える。読込中に別のライブラリが選ばれたら何もしない。 */
+        private suspend fun applySelection(
+            server: Server,
+            library: Library,
+        ) {
+            val filters = libraryFilterStore.filters(server.id, library.id).first()
+            if (requested != LibraryKey(server.id, library.id)) return
+            selection.value = LibrarySelection(server, library.id, filters)
+            mutableState.update {
+                it.copy(
+                    loading = false,
+                    selectedServer = server,
+                    selectedLibrary = library,
+                    selectedServerError = null,
+                    currentSort = filters.sort,
+                    readStatusFilter = filters.readStatusFilter,
+                )
+            }
         }
 
         fun onSelectLibrary(
@@ -146,76 +152,40 @@ class LibraryViewModel
             val state = mutableState.value
             val group = state.serverGroups.firstOrNull { it.server.id == serverId } ?: return
             val library = group.libraries.firstOrNull { it.id == libraryId } ?: return
+            requested = LibraryKey(serverId, libraryId)
             viewModelScope.launch {
-                val filters = libraryFilterStore.filters(libraryId).first()
-                updateSelection(group.server, library, filters.sort, filters.readStatusFilter)
-                mutableState.update {
-                    it.copy(
-                        selectedServer = group.server,
-                        selectedLibrary = library,
-                        selectedServerError = group.error,
-                        currentSort = filters.sort,
-                        readStatusFilter = filters.readStatusFilter,
-                    )
-                }
-                if (serverId != state.selectedServer?.id) {
-                    activeServerStore.setActive(serverId)
-                }
+                applySelection(group.server, library)
+                if (serverId != state.selectedServer?.id) activeServerStore.setActive(serverId)
             }
         }
 
         fun onSortChanged(sort: SeriesSort) {
-            val library = mutableState.value.selectedLibrary ?: return
-            viewModelScope.launch {
-                libraryFilterStore.setSort(library.id, sort)
-                val filters = libraryFilterStore.filters(library.id).first()
-                updateSelectionWith(filters)
-            }
+            changeFilters { serverId, libraryId -> libraryFilterStore.setSort(serverId, libraryId, sort) }
         }
 
-        fun onFilterChanged(filter: ReadStatusFilter) {
+        fun onFilterChanged(filter: ReadStatusFilter) =
+            changeFilters { serverId, libraryId -> libraryFilterStore.setReadStatusFilter(serverId, libraryId, filter) }
+
+        private fun changeFilters(save: suspend (serverId: String, libraryId: String) -> Unit) {
+            val server = mutableState.value.selectedServer ?: return
             val library = mutableState.value.selectedLibrary ?: return
             viewModelScope.launch {
-                libraryFilterStore.setReadStatusFilter(library.id, filter)
-                val filters = libraryFilterStore.filters(library.id).first()
-                updateSelectionWith(filters)
+                save(server.id, library.id)
+                applySelection(server, library)
             }
         }
 
         fun onRetry() {
-            viewModelScope.launch {
-                mutableState.update { it.copy(loading = true) }
-                val groups = getServerLibraryGroups().first()
-                val activeId = activeServerStore.activeServerId.first()
-                refresh(groups, activeId)
-            }
+            mutableState.update { it.copy(loading = true) }
+            refreshes.tryEmit(Unit)
+        }
+
+        /** 前面に戻ったとき、取得できていないサーバがあれば取り直す。 */
+        fun onResume() {
+            if (mutableState.value.serverGroups.any { it.error != null }) refreshes.tryEmit(Unit)
         }
 
         fun imageLoaderFor(server: Server): ImageLoader = imageLoaders.forServer(server)
-
-        private fun updateSelectionWith(filters: LibraryFilters) {
-            val state = mutableState.value
-            val server = state.selectedServer ?: return
-            val library = state.selectedLibrary ?: return
-            updateSelection(server, library, filters.sort, filters.readStatusFilter)
-            mutableState.update {
-                it.copy(currentSort = filters.sort, readStatusFilter = filters.readStatusFilter)
-            }
-        }
-
-        private fun updateSelection(
-            server: Server?,
-            library: Library?,
-            sort: SeriesSort,
-            readStatusFilter: ReadStatusFilter,
-        ) {
-            selection.value =
-                if (server != null && library != null) {
-                    LibrarySelection(server, library.id, sort, readStatusFilter)
-                } else {
-                    null
-                }
-        }
 
         private companion object {
             const val KEY_SERVER_ID = "serverId"
@@ -223,9 +193,13 @@ class LibraryViewModel
         }
     }
 
+private data class LibraryKey(
+    val serverId: String?,
+    val libraryId: String?,
+)
+
 private data class LibrarySelection(
     val server: Server,
     val libraryId: String,
-    val sort: SeriesSort,
-    val readStatusFilter: ReadStatusFilter,
+    val filters: LibraryFilters,
 )

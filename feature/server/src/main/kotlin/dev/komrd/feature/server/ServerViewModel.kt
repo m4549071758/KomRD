@@ -1,5 +1,7 @@
 package dev.komrd.feature.server
 
+import android.util.Log
+import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -10,6 +12,7 @@ import dev.komrd.core.datastore.ActiveServerStore
 import dev.komrd.core.model.AuthMethod
 import dev.komrd.core.model.ConnectionResult
 import dev.komrd.core.model.Server
+import dev.komrd.core.network.isValidBaseUrl
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -96,8 +99,8 @@ class ServerViewModel
 
         fun onSaveForm() {
             val form = mutableState.value.form ?: return
-            val nameError = if (form.name.isBlank()) "名前を入力してください" else null
-            val urlError = validateBaseUrl(form.baseUrl)
+            val nameError = if (form.name.isBlank()) R.string.server_form_error_name_required else null
+            val urlError = validateBaseUrl(form.baseUrl.trim())
             if (nameError != null || urlError != null) {
                 updateForm { it.copy(nameError = nameError, urlError = urlError) }
                 return
@@ -124,7 +127,8 @@ class ServerViewModel
                     if (form.editingId == null) activeServerStore.setActive(id)
                     mutableState.update { it.copy(form = null) }
                 }.onFailure { error ->
-                    updateForm { it.copy(saving = false, saveError = error.message ?: "保存に失敗しました") }
+                    Log.w(TAG, "Failed to save server", error)
+                    updateForm { it.copy(saving = false, saveError = R.string.server_form_error_save_failed) }
                 }
             }
         }
@@ -190,6 +194,12 @@ class ServerViewModel
             mutableState.update { it.copy(trustDialog = null) }
         }
 
+        fun isCertificatePinned(serverId: String): Boolean = repository.hasPinnedCertificate(serverId)
+
+        fun onUnpinCertificate(serverId: String) {
+            viewModelScope.launch { repository.unpinCertificate(serverId) }
+        }
+
         fun onDismissConnectionTest() {
             mutableState.update { it.copy(connectionTest = null) }
         }
@@ -200,10 +210,17 @@ class ServerViewModel
             }
         }
 
-        private fun validateBaseUrl(url: String): String? =
+        @StringRes
+        private fun validateBaseUrl(url: String): Int? =
             when {
-                url.isBlank() -> "URLを入力してください"
-                !url.startsWith("http://", true) && !url.startsWith("https://", true) -> "http(s):// で始まるURLを入力してください"
+                url.isBlank() -> R.string.server_form_error_url_required
+                !url.startsWith("http://", true) && !url.startsWith("https://", true) ->
+                    R.string.server_form_error_url_scheme
+                !isValidBaseUrl(url) -> R.string.server_form_error_url_invalid
                 else -> null
             }
+
+        private companion object {
+            const val TAG = "ServerViewModel"
+        }
     }

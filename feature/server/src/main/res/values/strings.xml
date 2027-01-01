@@ -57,4 +57,15 @@
     <string name="trust_dialog_validity_period">Validity: %1$s - %2$s</string>
     <string name="trust_dialog_confirm_button">Trust and pin</string>
     <string name="trust_dialog_dismiss_button">Cancel</string>
+    <string name="server_form_error_name_required">Enter a name</string>
+    <string name="server_form_error_url_required">Enter a URL</string>
+    <string name="server_form_error_url_scheme">Enter a URL that starts with http:// or https://</string>
+    <string name="server_form_error_url_invalid">This URL is not valid</string>
+    <string name="server_form_error_save_failed">Could not save</string>
+    <string name="server_form_cleartext_warning">http:// is not encrypted. Anyone on the same network may be able to read your credentials.</string>
+    <string name="server_unpin_menu_item">Remove pinned certificate</string>
+    <string name="server_settings_admin_required">Admin privileges required</string>
+    <string name="server_settings_invalid_number">A number field has an invalid value</string>
+    <string name="server_settings_no_changes">No changes</string>
+    <string name="server_settings_saved">Saved</string>
 </resources>

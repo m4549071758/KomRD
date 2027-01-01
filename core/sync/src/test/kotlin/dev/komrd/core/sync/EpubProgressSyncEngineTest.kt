@@ -10,6 +10,8 @@ import dev.komrd.core.model.Server
 import dev.komrd.core.network.KomgaClientFactory
 import dev.komrd.core.network.auth.InMemorySessionStore
 import dev.komrd.core.network.tls.InMemoryServerTrustStore
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.test.runTest
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
@@ -131,6 +133,92 @@ class EpubProgressSyncEngineTest {
             assertNull(dao.find("s1", "b2"))
         }
 
+    @Test
+    fun newerLocatorQueuedWhileSending_survivesSuccessfulSend() =
+        runTest {
+            ws.dispatcher =
+                object : mockwebserver3.Dispatcher() {
+                    private var sent = 0
+
+                    override fun dispatch(request: mockwebserver3.RecordedRequest): MockResponse {
+                        if (sent++ > 0) return MockResponse.Builder().code(500).build()
+                        // 1件目の応答前に、同じ本の新しい位置がキューへ入る。
+                        kotlinx.coroutines.runBlocking { dao.upsert(entry("s1", "b1", "ch2.xhtml", 0.9f, 2L)) }
+                        return MockResponse.Builder().code(204).build()
+                    }
+                }
+
+            engine.sync(server(), "b1", locator("ch1.xhtml", 0.1f, 0.1f, 1))
+
+            assertTrue(dao.find("s1", "b1")?.locatorJson?.contains("ch2.xhtml") == true)
+        }
+
+    @Test
+    fun concurrentSyncsOfSameBook_arriveInOrder_latestLast() =
+        runTest {
+            repeat(5) {
+                ws.enqueue(
+                    MockResponse
+                        .Builder()
+                        .code(204)
+                        .headersDelay(20, java.util.concurrent.TimeUnit.MILLISECONDS)
+                        .build(),
+                )
+            }
+
+            (1..5)
+                .map { n -> locator("c$n", 0f, 0f, n) }
+                .map { async(kotlinx.coroutines.Dispatchers.IO) { engine.sync(server(), "b1", it) } }
+                .awaitAll()
+
+            assertNull(dao.find("s1", "b1"))
+            assertEquals("同時に送らない", 1, maxConcurrentRequests(ws))
+        }
+
+    @Test
+    fun conflictOrInvalidPosition_isDroppedInsteadOfRetriedForever() =
+        runTest {
+            for (code in listOf(409, 400)) {
+                dao.upsert(entry("s1", "b1", "ch1.xhtml", 0.5f, 1L))
+                ws.enqueue(MockResponse.Builder().code(code).build())
+                assertNull("HTTP $code", engine.flushBook(server(), "b1"))
+            }
+        }
+
+    @Test
+    fun flush_sendsTimeOfReading_notTimeOfSending() =
+        runTest {
+            dao.upsert(entry("s1", "b1", "ch1.xhtml", 0.5f, updatedAt = 1_700_000_000_000L))
+            ws.enqueue(MockResponse.Builder().code(204).build())
+
+            engine.flushPending(server())
+
+            assertTrue(
+                ws
+                    .takeRequest()
+                    .body!!
+                    .utf8()
+                    .contains("2023-11-14T22:13:20Z"),
+            )
+        }
+
+    @Test
+    fun flushBook_sendsOnlyThatBook_andReturnsWhatRemains() =
+        runTest {
+            dao.upsert(entry("s1", "b1", "ch1.xhtml", 0.5f, 1L))
+            dao.upsert(entry("s1", "b2", "ch2.xhtml", 0.1f, 2L))
+            ws.enqueue(MockResponse.Builder().code(503).build())
+
+            val remaining = engine.flushBook(server(), "b1")
+
+            assertEquals(0.5f, remaining?.progression)
+            assertEquals(1, ws.requestCount)
+        }
+
+    /** 前の応答を返す前に次の要求が届いていれば、接続が2本以上になる。 */
+    private fun maxConcurrentRequests(server: MockWebServer): Int =
+        (1..server.requestCount).map { server.takeRequest().connectionIndex }.distinct().size
+
     private fun server() =
         Server(
             id = "s1",
@@ -171,7 +259,7 @@ class EpubProgressSyncEngineTest {
 
     /** キューをインメモリMap(複合PK)で模倣。upsert=同book上書き(集約)。 */
     private class FakeEpubQueueDao : EpubProgressQueueDao {
-        private val map = mutableMapOf<Pair<String, String>, EpubEntry>()
+        private val map = java.util.concurrent.ConcurrentHashMap<Pair<String, String>, EpubEntry>()
 
         override suspend fun upsert(entity: EpubEntry) {
             map[entity.serverId to entity.bookId] = entity
@@ -187,8 +275,10 @@ class EpubProgressSyncEngineTest {
         override suspend fun delete(
             serverId: String,
             bookId: String,
+            locatorJson: String,
+            updatedAt: Long,
         ) {
-            map.remove(serverId to bookId)
+            map.remove(serverId to bookId, EpubEntry(serverId, bookId, locatorJson, updatedAt))
         }
     }
 }

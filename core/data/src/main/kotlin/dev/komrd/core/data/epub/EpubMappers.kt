@@ -1,6 +1,7 @@
 package dev.komrd.core.data.epub
 
 import dev.komrd.core.model.EpubChapter
+import dev.komrd.core.model.EpubHref
 import dev.komrd.core.model.EpubLocator
 import dev.komrd.core.model.EpubManifest
 import dev.komrd.core.model.EpubResource
@@ -21,7 +22,7 @@ internal fun WPPublicationDto.toEpubManifest(): EpubManifest =
 /** `WPLinkDto`(spine/toc) → [EpubChapter]。 */
 internal fun WPLinkDto.toEpubChapter(): EpubChapter =
     EpubChapter(
-        href = href,
+        href = EpubHref.normalize(href),
         type = type,
         title = title,
     )
@@ -29,20 +30,23 @@ internal fun WPLinkDto.toEpubChapter(): EpubChapter =
 /** `WPLinkDto`(非spine) → [EpubResource]。 */
 internal fun WPLinkDto.toEpubResource(): EpubResource =
     EpubResource(
-        href = href,
+        href = EpubHref.normalize(href),
         type = type,
         rel = rel,
     )
 
 /** `R2LocatorDto` → [EpubLocator]。`locations`欠落時は進捗/位置をnullとする。 */
-internal fun R2LocatorDto.toEpubLocator(): EpubLocator =
+internal fun R2LocatorDto.toEpubLocator(normalizeHref: (String) -> String = EpubHref::normalize): EpubLocator =
     EpubLocator(
-        href = href,
+        href = normalizeHref(href),
         progression = locations?.progression,
         totalProgression = locations?.totalProgression,
         position = locations?.position,
         fragments = locations?.fragments ?: emptyList(),
     )
 
-/** `R2PositionsDto` → 位置リスト。各locatorを[EpubLocator]へ。 */
-internal fun R2PositionsDto.toEpubLocators(): List<EpubLocator> = positions.map { it.toEpubLocator() }
+/** `R2PositionsDto` → 位置リスト。positionsのhrefはEPUB内のファイル名そのもの。 */
+internal fun R2PositionsDto.toEpubLocators(): List<EpubLocator> {
+    val normalize = EpubHref::fromRawPath
+    return positions.map { it.toEpubLocator(normalize) }
+}

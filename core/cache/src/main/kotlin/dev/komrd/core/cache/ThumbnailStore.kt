@@ -2,7 +2,6 @@ package dev.komrd.core.cache
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import dev.komrd.core.database.dao.PrefetchIndexDao
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -37,6 +36,8 @@ interface ThumbnailStore {
         bookId: String,
         pageNumber: Int,
     ): File?
+
+    suspend fun deleteByServer(serverId: String)
 }
 
 /**
@@ -70,8 +71,11 @@ class BitmapFactoryThumbnailStore(
                     ?: throw IOException("Thumbnail decode failed: ${source.absolutePath}")
             try {
                 val out = fileFor(serverId, bookId, pageNumber)
-                out.parentFile?.mkdirs()
-                out.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, it) }
+                replaceAtomically(out) { temp ->
+                    val written =
+                        temp.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, it) }
+                    if (!written) throw IOException("Thumbnail encode failed: ${out.absolutePath}")
+                }
                 out
             } finally {
                 bitmap.recycle()
@@ -86,8 +90,7 @@ class BitmapFactoryThumbnailStore(
     ): File =
         withContext(Dispatchers.IO) {
             val out = fileFor(serverId, bookId, pageNumber)
-            out.parentFile?.mkdirs()
-            out.writeBytes(bytes)
+            replaceAtomically(out) { it.writeBytes(bytes) }
             out
         }
 
@@ -102,6 +105,10 @@ class BitmapFactoryThumbnailStore(
                 store.get(serverId, bookId, pageNumber.toString(), PrefetchStore.VARIANT_FULL)
             }
         return source?.let { generate(serverId, bookId, pageNumber, it.file) }
+    }
+
+    override suspend fun deleteByServer(serverId: String) {
+        withContext(Dispatchers.IO) { File(thumbnailDir, serverId).deleteRecursively() }
     }
 
     private fun fileFor(

@@ -2,10 +2,10 @@ package dev.komrd
 
 import android.app.Application
 import android.util.Log
-import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.work.Configuration
 import dagger.hilt.android.HiltAndroidApp
 import dev.komrd.core.data.startup.TrustCacheWarmer
+import dev.komrd.core.prefetch.CacheMaintainer
 import dev.komrd.core.prefetch.background.PrefetchBackgroundCoordinator
 import dev.komrd.core.prefetch.background.PrefetchWorkerFactory
 import kotlinx.coroutines.CoroutineScope
@@ -31,6 +31,9 @@ class KomrdApplication :
     @Inject
     lateinit var prefetchWorkerFactory: PrefetchWorkerFactory
 
+    @Inject
+    lateinit var cacheMaintainer: CacheMaintainer
+
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
@@ -39,8 +42,9 @@ class KomrdApplication :
             runCatching { trustCacheWarmer.warm() }
                 .onFailure { Log.w(TAG, "TLS trust cache warming failed.", it) }
         }
-        // M4: アプリ前面/背面を監視し、背面かつPrefetch稼働中にFGS/UIDTへ昇格して継続。
-        ProcessLifecycleOwner.get().lifecycle.addObserver(prefetchBackgroundCoordinator)
+        // アプリが背面へ回るときに先読みが動いていれば、継続用のジョブを予約する。
+        registerActivityLifecycleCallbacks(prefetchBackgroundCoordinator)
+        cacheMaintainer.start()
     }
 
     // M4: WorkManagerへPrefetchWorkerFactoryを渡し PrefetchWorker を構築。自動初期化はManifestで抑制。

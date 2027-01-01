@@ -8,6 +8,7 @@ data class SeriesDto(
     val libraryId: String? = null,
     val name: String,
     val metadata: SeriesMetadataDto = SeriesMetadataDto(),
+    val booksUnreadCount: Int = 0,
 )
 
 @Serializable

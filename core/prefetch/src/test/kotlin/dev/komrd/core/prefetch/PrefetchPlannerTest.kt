@@ -174,7 +174,7 @@ class PrefetchPlannerTest {
     }
 
     @Test
-    fun planEpub_withNextBookManifests_appendsNextChapters() {
+    fun planEpub_appendsPagesOfNextImageBooks_inTheirOwnFormat() {
         val current =
             EpubManifest(
                 readingOrder = listOf(EpubChapter("a.xhtml", "application/xhtml+xml", "A")),
@@ -183,20 +183,33 @@ class PrefetchPlannerTest {
                 title = null,
                 readingProgression = null,
             )
+        val next = listOf(NextBook("b2", 2, BookMediaProfile.PDF), NextBook("b3", 5, BookMediaProfile.EPUB))
+
+        val targets = PrefetchPlanner.planEpub("b1", current, currentChapterIndex = 0, nextBooks = next)
+
+        assertEquals(
+            listOf("b1" to "a.xhtml", "b2" to "1", "b2" to "2"),
+            targets.map { it.bookId to it.resourcePath },
+        )
+        assertEquals(PrefetchStore.VARIANT_JPEG, targets.last().variant)
+    }
+
+    @Test
+    fun plan_mixedFormats_usesEachBooksOwnVariant_andSkipsEpub() {
         val next =
-            EpubManifest(
-                readingOrder = listOf(EpubChapter("b.xhtml", "application/xhtml+xml", "B")),
-                toc = emptyList(),
-                resources = emptyList(),
-                title = null,
-                readingProgression = null,
+            listOf(
+                NextBook("pdf", 1, BookMediaProfile.PDF),
+                NextBook("epub", 9, BookMediaProfile.EPUB),
+                NextBook("image", 1, BookMediaProfile.IMAGE),
             )
 
-        val targets =
-            PrefetchPlanner.planEpub("b1", current, currentChapterIndex = 0, nextBookManifests = listOf("b2" to next))
+        val fromImage = PrefetchPlanner.plan(book("b1", listOf(1)), 1, next)
+        val fromPdf = PrefetchPlanner.plan(book("b1", listOf(1), BookMediaProfile.PDF), 1, next)
 
-        assertTrue("次冊の章b.xhtmlが追加", targets.any { it.resourcePath == "b.xhtml" })
-        assertTrue("次冊target bookId=b2", targets.any { it.bookId == "b2" && it.resourcePath == "b.xhtml" })
+        assertEquals(listOf("full", "jpeg", "full"), fromImage.map { it.variant })
+        assertEquals(listOf("jpeg", "jpeg", "full"), fromPdf.map { it.variant })
+        assertEquals(listOf("b1", "pdf", "image"), fromPdf.map { it.bookId })
+        assertEquals(BookMediaProfile.PDF, fromImage[1].mediaProfile)
     }
 
     private fun book(

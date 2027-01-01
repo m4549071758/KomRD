@@ -49,6 +49,10 @@ class FakeThumbnailStore : ThumbnailStore {
         pageNumber: Int,
     ): File? = get(serverId, bookId, pageNumber)
 
+    override suspend fun deleteByServer(serverId: String) {
+        available.removeAll { it.startsWith("$serverId/") }
+    }
+
     private fun key(
         serverId: String,
         bookId: String,

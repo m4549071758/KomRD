@@ -104,14 +104,16 @@ class ReadProgressSyncEngineTest {
             // オフライン蓄積: 2book分のキューがある状態で復帰→各book最新を1回PATCH
             dao.upsert(ReadProgressQueueEntity("s1", "b1", page = 3, completed = false, updatedAt = 1L))
             dao.upsert(ReadProgressQueueEntity("s1", "b2", page = 9, completed = true, updatedAt = 2L))
-            ws.enqueue(MockResponse.Builder().code(200).build())
-            ws.enqueue(MockResponse.Builder().code(200).build())
+            repeat(2) {
+                ws.enqueueBook(readDate = null)
+                ws.enqueue(MockResponse.Builder().code(200).build())
+            }
 
             engine.flushPending(server())
 
             assertNull(dao.find("s1", "b1"))
             assertNull(dao.find("s1", "b2"))
-            assertEquals(2, ws.requestCount)
+            assertEquals(4, ws.requestCount)
         }
 
     @Test
@@ -119,7 +121,9 @@ class ReadProgressSyncEngineTest {
         runTest {
             dao.upsert(ReadProgressQueueEntity("s1", "b1", page = 3, completed = false, updatedAt = 1L))
             dao.upsert(ReadProgressQueueEntity("s1", "b2", page = 9, completed = true, updatedAt = 2L))
+            ws.enqueueBook(readDate = null)
             ws.enqueue(MockResponse.Builder().code(500).build()) // b1 失敗
+            ws.enqueueBook(readDate = null)
             ws.enqueue(MockResponse.Builder().code(200).build()) // b2 成功
 
             engine.flushPending(server())
@@ -127,6 +131,68 @@ class ReadProgressSyncEngineTest {
             assertEquals(3, dao.find("s1", "b1")?.page) // 残留
             assertNull(dao.find("s1", "b2"))
         }
+
+    @Test
+    fun flush_dropsProgressOlderThanWhatServerRecorded() =
+        runTest {
+            dao.upsert(ReadProgressQueueEntity("s1", "b1", page = 3, completed = false, updatedAt = 1_000L))
+            ws.enqueueBook(readDate = "2024-01-01T00:00:00Z")
+
+            assertNull(engine.flushBook(server(), "b1"))
+
+            assertEquals("PATCHは送らない", 1, ws.requestCount)
+        }
+
+    @Test
+    fun flush_sendsProgressNewerThanServer() =
+        runTest {
+            dao.upsert(ReadProgressQueueEntity("s1", "b1", 3, false, updatedAt = 4_000_000_000_000L))
+            ws.enqueueBook(readDate = "2024-01-01T00:00:00Z")
+            ws.enqueue(MockResponse.Builder().code(204).build())
+
+            assertNull(engine.flushBook(server(), "b1"))
+
+            assertEquals(2, ws.requestCount)
+        }
+
+    @Test
+    fun flushBook_offline_returnsUnsentPage() =
+        runTest {
+            dao.upsert(ReadProgressQueueEntity("s1", "b1", page = 3, completed = false, updatedAt = 1L))
+            ws.enqueue(MockResponse.Builder().code(503).build())
+
+            assertEquals(PendingPage(3, false), engine.flushBook(server(), "b1"))
+        }
+
+    @Test
+    fun newerPageQueuedWhileSending_survivesSuccessfulSend() =
+        runTest {
+            ws.dispatcher =
+                object : mockwebserver3.Dispatcher() {
+                    override fun dispatch(request: mockwebserver3.RecordedRequest): MockResponse {
+                        kotlinx.coroutines.runBlocking {
+                            dao.upsert(ReadProgressQueueEntity("s1", "b1", 9, completed = false, updatedAt = 5L))
+                        }
+                        return MockResponse.Builder().code(200).build()
+                    }
+                }
+
+            engine.sync(server(), "b1", page = 5, completed = false)
+
+            assertEquals(9, dao.find("s1", "b1")?.page)
+        }
+
+    private fun MockWebServer.enqueueBook(readDate: String?) {
+        val progress = readDate?.let { ""","readProgress":{"page":8,"completed":false,"readDate":"$it"}""" }.orEmpty()
+        enqueue(
+            MockResponse
+                .Builder()
+                .code(200)
+                .addHeader("Content-Type", "application/json")
+                .body("""{"id":"b","name":"B"$progress}""")
+                .build(),
+        )
+    }
 
     private fun server() =
         Server(
@@ -138,7 +204,7 @@ class ReadProgressSyncEngineTest {
 
     /** キューをインメモリMap(複合PK)で模倣。upsert=同book上書き(集約)。 */
     private class FakeQueueDao : ReadProgressQueueDao {
-        private val map = mutableMapOf<Pair<String, String>, QueueEntry>()
+        private val map = java.util.concurrent.ConcurrentHashMap<Pair<String, String>, QueueEntry>()
 
         override suspend fun upsert(entity: QueueEntry) {
             map[entity.serverId to entity.bookId] = entity
@@ -154,8 +220,11 @@ class ReadProgressSyncEngineTest {
         override suspend fun delete(
             serverId: String,
             bookId: String,
+            page: Int,
+            completed: Boolean,
+            updatedAt: Long,
         ) {
-            map.remove(serverId to bookId)
+            map.remove(serverId to bookId, QueueEntry(serverId, bookId, page, completed, updatedAt))
         }
     }
 }

@@ -176,13 +176,14 @@ class HomeViewModelTest {
                             libraryRepository = libraryRepo,
                             collectionRepository = FakeCollectionRepository(emptyMap()),
                             readListRepository = FakeReadListRepository(emptyMap()),
+                            activeServerStore = FakeActiveServerStore(null),
                         ),
                 )
 
             viewModel.uiState.test {
                 var state = awaitItem()
                 // serverGroups は refresh とは別 flow で到着するので、到達するまで待つ
-                while (state.serverGroups.isEmpty()) state = awaitItem()
+                while (state.serverGroups.isEmpty() || state.serverGroups.any { it.loading }) state = awaitItem()
                 assertEquals(listOf("s1", "s2"), state.serverGroups.map { it.server.id })
                 assertEquals(listOf("l1"), state.serverGroups[0].libraries.map { it.id })
                 assertEquals(listOf("l2"), state.serverGroups[1].libraries.map { it.id })
@@ -218,12 +219,13 @@ class HomeViewModelTest {
                             libraryRepository = libraryRepo,
                             collectionRepository = collectionRepo,
                             readListRepository = readListRepo,
+                            activeServerStore = FakeActiveServerStore(null),
                         ),
                 )
 
             viewModel.uiState.test {
                 var state = awaitItem()
-                while (state.serverGroups.isEmpty()) state = awaitItem()
+                while (state.serverGroups.isEmpty() || state.serverGroups.any { it.loading }) state = awaitItem()
                 assertEquals(1, state.serverGroups.size)
                 assertEquals(listOf("l1"), state.serverGroups[0].libraries.map { it.id })
                 assertEquals(listOf("col-1"), state.serverGroups[0].collections.map { it.id })
@@ -275,6 +277,7 @@ class HomeViewModelTest {
             libraryRepository = FakeLibraryRepository(),
             collectionRepository = FakeCollectionRepository(emptyMap()),
             readListRepository = FakeReadListRepository(emptyMap()),
+            activeServerStore = FakeActiveServerStore(null),
         )
 }
 
@@ -308,6 +311,10 @@ private class FakeServerRepository(
         serverId: String,
         newFingerprint: String,
     ): Boolean = false
+
+    override fun hasPinnedCertificate(serverId: String): Boolean = false
+
+    override suspend fun unpinCertificate(serverId: String) = Unit
 
     override fun certificateInfoOf(error: KomgaError): CertificateInfo? = null
 }

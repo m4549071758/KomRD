@@ -1,12 +1,5 @@
 package dev.komrd.feature.readerepub
 
-import android.annotation.SuppressLint
-import android.net.Uri
-import android.view.ViewGroup
-import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,7 +11,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -30,26 +22,22 @@ import dev.komrd.core.designsystem.components.IconButton
 import dev.komrd.core.designsystem.components.Scaffold
 import dev.komrd.core.designsystem.components.Text
 import dev.komrd.core.designsystem.components.topbar.TopBar
+import dev.komrd.core.model.EpubHref
 import dev.komrd.core.model.EpubManifest
 import dev.komrd.core.model.Server
 import dev.komrd.core.prefetch.PrefetchState
-import okhttp3.Call
-import okhttp3.Request
-import okhttp3.Response
 
 @Suppress("LongParameterList") // Compose画面のstate+コールバック集約。既存パターンに倣う。
 @Composable
 fun EpubReaderScreen(
     state: EpubReaderUiState,
     server: Server?,
-    callFactory: Call.Factory?,
-    bookId: String,
+    webViewHost: EpubWebViewHost,
     onBack: () -> Unit,
     onRetry: () -> Unit,
     onPrevChapter: () -> Unit,
     onNextChapter: () -> Unit,
     onSelectChapter: (Int) -> Unit,
-    onScrollProgression: (Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val title =
@@ -64,13 +52,11 @@ fun EpubReaderScreen(
             EpubReaderContent(
                 state = state,
                 server = server,
-                callFactory = callFactory,
-                bookId = bookId,
+                webViewHost = webViewHost,
                 onRetry = onRetry,
                 onPrevChapter = onPrevChapter,
                 onNextChapter = onNextChapter,
                 onSelectChapter = onSelectChapter,
-                onScrollProgression = onScrollProgression,
             )
         }
     }
@@ -106,13 +92,11 @@ private fun EpubReaderTopBar(
 private fun EpubReaderContent(
     state: EpubReaderUiState,
     server: Server?,
-    callFactory: Call.Factory?,
-    bookId: String,
+    webViewHost: EpubWebViewHost,
     onRetry: () -> Unit,
     onPrevChapter: () -> Unit,
     onNextChapter: () -> Unit,
     onSelectChapter: (Int) -> Unit,
-    onScrollProgression: (Float) -> Unit,
 ) {
     when (state) {
         EpubReaderUiState.Loading ->
@@ -138,14 +122,11 @@ private fun EpubReaderContent(
 
         is EpubReaderUiState.Ready -> {
             val ready = state
-            if (server != null && callFactory != null) {
+            if (server != null) {
                 EpubChapterWebView(
                     server = server,
-                    bookId = bookId,
-                    manifest = ready.manifest,
-                    chapterIndex = ready.currentChapterIndex,
-                    callFactory = callFactory,
-                    onScrollProgression = onScrollProgression,
+                    state = ready,
+                    host = webViewHost,
                     modifier = Modifier.fillMaxSize(),
                 )
                 EpubChapterNavOverlay(
@@ -164,123 +145,22 @@ private fun EpubReaderContent(
 @Composable
 private fun EpubChapterWebView(
     server: Server,
-    bookId: String,
-    manifest: EpubManifest,
-    chapterIndex: Int,
-    callFactory: Call.Factory,
-    onScrollProgression: (Float) -> Unit,
+    state: EpubReaderUiState.Ready,
+    host: EpubWebViewHost,
     modifier: Modifier = Modifier,
 ) {
-    val chapter = manifest.readingOrder.getOrNull(chapterIndex) ?: return
-    val chapterUrl = remember(server, bookId, chapter.href) { chapterResourceUrl(server, bookId, chapter.href) }
+    val chapter = state.manifest.readingOrder.getOrNull(state.currentChapterIndex) ?: return
+    val progression = state.locator?.progression ?: 0f
     AndroidView(
         modifier = modifier,
-        factory = { ctx ->
-            ScrollTrackingWebView(ctx, onScrollProgression).apply {
-                layoutParams =
-                    ViewGroup.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                    )
-                settings.javaScriptEnabled = false
-                settings.allowFileAccess = false
-                settings.builtInZoomControls = true
-                settings.displayZoomControls = false
-                webViewClient = KomgaResourceWebViewClient(server, bookId, callFactory)
-                loadUrl(chapterUrl)
+        factory = { context ->
+            EpubWebView(context, server, state.book.id, state.manifest, host).apply {
+                openChapter(chapter.href, progression)
             }
         },
-        update = { webView ->
-            if (webView.url != chapterUrl) {
-                webView.loadUrl(chapterUrl)
-            }
-        },
+        update = { webView -> webView.openChapter(chapter.href, progression) },
+        onRelease = { webView -> webView.destroy() },
     )
-}
-
-/** 章リソースURL: `{baseUrl}api/v1/books/{bookId}/resource/{href}`。href先頭`/`は除去。 */
-private fun chapterResourceUrl(
-    server: Server,
-    bookId: String,
-    href: String,
-): String {
-    val base = if (server.baseUrl.endsWith("/")) server.baseUrl else "${server.baseUrl}/"
-    val cleanHref = href.removePrefix("/")
-    return "${base}api/v1/books/$bookId/resource/$cleanHref"
-}
-
-/**
- * `shouldInterceptRequest`でKomgaリソースprefixへの全リクエストを横取りし、サーバ別OkHttp
- * (認証/TLS共有)で取得→[WebResourceResponse]へ詰める。本フレーム(XHTML)・画像/CSS/フォント含む。
- * prefix外(data:・about:)はnullを返しWebView既定へ委譲。
- */
-private class KomgaResourceWebViewClient(
-    private val server: Server,
-    private val bookId: String,
-    private val callFactory: Call.Factory,
-) : WebViewClient() {
-    private val resourcePrefix: String =
-        run {
-            val base = if (server.baseUrl.endsWith("/")) server.baseUrl else "${server.baseUrl}/"
-            "${base}api/v1/books/$bookId/resource/"
-        }
-
-    override fun shouldInterceptRequest(
-        view: WebView?,
-        request: WebResourceRequest?,
-    ): WebResourceResponse? {
-        val url = request?.url
-        if (url == null || !url.toString().startsWith(resourcePrefix)) return null
-        return runCatching { fetch(url) }.getOrNull()
-    }
-
-    private fun fetch(uri: Uri): WebResourceResponse {
-        val request = Request.Builder().url(uri.toString()).build()
-        val response: Response = callFactory.newCall(request).execute()
-        if (!response.isSuccessful) {
-            response.close()
-            return WebResourceResponse("text/plain", "utf-8", "".byteInputStream())
-        }
-        val body = response.body
-        val (mime, charset) = parseContentType(body.contentType()?.toString())
-        return WebResourceResponse(mime, charset, body.byteStream())
-    }
-
-    private fun parseContentType(contentType: String?): Pair<String, String> {
-        if (contentType.isNullOrBlank()) return "application/octet-stream" to "utf-8"
-        val parts = contentType.split(";").map { it.trim() }
-        val mime = parts.firstOrNull()?.takeIf { it.isNotBlank() } ?: "application/octet-stream"
-        val charset =
-            parts
-                .firstNotNullOfOrNull { p -> p.takeIf { it.startsWith("charset=") }?.substringAfter("charset=") }
-                ?: "utf-8"
-        return mime to charset
-    }
-}
-
-/**
- * スクロール進捗(章内0..1)を`onScrollChanged`で算出し[onScrollProgression]へ通知するカスタムWebView。
- * `evaluateJavascript`を使わずネイティブ経路で取得(CSP script-src noneでも影響なし)。
- */
-private class ScrollTrackingWebView(
-    context: android.content.Context,
-    private val onProgress: (Float) -> Unit,
-) : WebView(context) {
-    @SuppressLint("ClickableViewAccessibility")
-    override fun onScrollChanged(
-        l: Int,
-        t: Int,
-        oldl: Int,
-        oldt: Int,
-    ) {
-        super.onScrollChanged(l, t, oldl, oldt)
-        val extent = computeVerticalScrollExtent()
-        val range = computeVerticalScrollRange()
-        if (range > extent && extent > 0) {
-            val progression = (t.toFloat() / (range - extent)).coerceIn(0f, 1f)
-            onProgress(progression)
-        }
-    }
 }
 
 /** 章タイトル(manifest.readingOrderのtitle優先、無ければtoc、無ければhref)。 */
@@ -289,7 +169,8 @@ private fun chapterTitle(
     chapterIndex: Int,
 ): String {
     val chapter = manifest.readingOrder.getOrNull(chapterIndex) ?: return "EPUB"
-    return chapter.title ?: manifest.toc.firstOrNull { it.href == chapter.href }?.title ?: chapter.href
+    val tocEntry = manifest.toc.firstOrNull { EpubHref.withoutFragment(it.href) == chapter.href }
+    return chapter.title ?: tocEntry?.title ?: chapter.href
 }
 
 @Composable

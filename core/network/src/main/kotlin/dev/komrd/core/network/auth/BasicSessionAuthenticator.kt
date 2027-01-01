@@ -10,13 +10,17 @@ class BasicSessionAuthenticator(
     private val serverId: String,
     private val auth: AuthMethod.Basic,
     private val sessionStore: SessionStore,
+    private val origin: ServerOrigin,
 ) : Authenticator {
     override fun authenticate(
         route: Route?,
         response: Response,
     ): Request? {
-        // 再試行上限超過時も諦める。
-        if (response.request.isBasicSessionLoginAttempt() || response.responseCount >= MAX_AUTH_ATTEMPTS) {
+        // リダイレクト先の別サーバには資格情報を渡さない。再試行上限超過時も諦める。
+        if (!origin.contains(response.request.url) ||
+            response.request.isBasicSessionLoginAttempt() ||
+            response.responseCount >= MAX_AUTH_ATTEMPTS
+        ) {
             return null
         }
 

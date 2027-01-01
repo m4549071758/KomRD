@@ -4,7 +4,7 @@ import androidx.lifecycle.ViewModelStore
 import app.cash.turbine.test
 import dev.komrd.core.cache.PrefetchEntry
 import dev.komrd.core.cache.PrefetchStore
-import dev.komrd.core.cache.ResourceFetchLocks
+import dev.komrd.core.cache.ResourceCache
 import dev.komrd.core.cache.ThumbnailStore
 import dev.komrd.core.common.error.CertificateInfo
 import dev.komrd.core.common.error.KomgaError
@@ -32,6 +32,7 @@ import dev.komrd.core.prefetch.PrefetchContext
 import dev.komrd.core.prefetch.PrefetchContextStore
 import dev.komrd.core.prefetch.PrefetchController
 import dev.komrd.core.prefetch.PrefetchState
+import dev.komrd.core.sync.PendingPage
 import dev.komrd.core.sync.ReadProgressSyncEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +41,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -418,6 +422,70 @@ class ReaderViewModelTest {
             assertEquals(listOf("s1", "book-1", 3, true), engine.syncCalls.single())
         }
 
+    @Test
+    fun bookWithoutPages_showsErrorInsteadOfEmptyPager() =
+        runTest(testDispatcher) {
+            val empty = bookDetail("book-1").copy(pages = emptyList())
+            val vm = viewModel(readerRepository = FakeReaderRepository { KomgaResult.Success(empty) })
+
+            vm.bind("s1", "book-1")
+            advanceUntilIdle()
+
+            assertTrue(vm.uiState.value is ReaderUiState.Error)
+        }
+
+    @Test
+    fun unsentProgress_isPreferredOverServerPosition() =
+        runTest(testDispatcher) {
+            val engine = FakeReadProgressSyncEngine().apply { unsent = PendingPage(3, completed = false) }
+            val book = threePages().copy(lastReadPage = 1)
+            val vm =
+                viewModel(
+                    readerRepository = FakeReaderRepository { KomgaResult.Success(book) },
+                    readProgressSyncEngine = engine,
+                )
+
+            vm.bind("s1", "book-1")
+            advanceUntilIdle()
+
+            assertEquals(2, (vm.uiState.value as ReaderUiState.Ready).currentPage)
+        }
+
+    @Test
+    fun dimensions_fillInAfterOpening_keepingCurrentPage() =
+        runTest(testDispatcher) {
+            val measured = threePages().pages.map { it.copy(width = 2, height = 1) }
+            val lateDimensions = flowOf(measured).onStart { delay(1_000) }
+            val repository = FakeReaderRepository(lateDimensions) { KomgaResult.Success(threePages()) }
+            val vm = viewModel(readerRepository = repository)
+            vm.bind("s1", "book-1")
+            testScheduler.runCurrent()
+            val opened = vm.uiState.value as ReaderUiState.Ready
+            assertEquals("寸法を待たずに開く", null, opened.book.pages[0].width)
+
+            vm.setCurrentPage(1)
+            advanceUntilIdle()
+
+            val ready = vm.uiState.value as ReaderUiState.Ready
+            assertEquals(measured, ready.book.pages)
+            assertEquals(1, ready.currentPage)
+        }
+
+    @Test
+    fun dimensions_areNotFetched_untilSpreadsAreUsed() =
+        runTest(testDispatcher) {
+            val repository = FakeReaderRepository { KomgaResult.Success(threePages()) }
+            val spreadStore = FakeSpreadModeStore(SpreadMode.OFF)
+            val vm = viewModel(readerRepository = repository, spreadModeStore = spreadStore)
+            vm.bind("s1", "book-1")
+            advanceUntilIdle()
+            assertEquals(0, repository.dimensionRequests)
+
+            spreadStore.set(SpreadMode.ALWAYS)
+            advanceUntilIdle()
+            assertEquals(1, repository.dimensionRequests)
+        }
+
     private fun threePages() = bookDetail("book-1").copy(pages = (1..3).map { BookPage(it, "u$it") })
 
     @Test
@@ -616,9 +684,9 @@ class ReaderViewModelTest {
                             sessionStore = InMemorySessionStore(),
                             trustStore = InMemoryServerTrustStore(),
                         ),
-                    prefetchStore = NoOpPrefetchStore,
+                    resourceCache = ResourceCache(NoOpPrefetchStore),
                     thumbnailStore = NoOpThumbnailStore,
-                    fetchLocks = ResourceFetchLocks(),
+                    trimmer = { _, _, _ -> },
                 ),
             readProgressSyncEngine = readProgressSyncEngine,
             prefetchController = prefetchController,
@@ -678,16 +746,30 @@ private class FakeServerRepository(
         newFingerprint: String,
     ): Boolean = false
 
+    override fun hasPinnedCertificate(serverId: String): Boolean = false
+
+    override suspend fun unpinCertificate(serverId: String) = Unit
+
     override fun certificateInfoOf(error: KomgaError): CertificateInfo? = null
 }
 
 private class FakeReaderRepository(
+    private val dimensions: Flow<List<BookPage>> = emptyFlow(),
     private val load: () -> KomgaResult<BookDetail>,
 ) : ReaderRepository {
     override suspend fun loadBook(
         server: Server,
         bookId: String,
     ): KomgaResult<BookDetail> = load()
+
+    var dimensionRequests = 0
+        private set
+
+    override fun resolveDimensions(
+        server: Server,
+        book: BookDetail,
+        fromIndex: Int,
+    ): Flow<List<BookPage>> = dimensions.onStart { dimensionRequests++ }
 }
 
 private class FakeReadingDirectionStore(
@@ -717,6 +799,7 @@ private class FakeSpreadModeStore(
 internal class FakeReadProgressSyncEngine : ReadProgressSyncEngine {
     val syncCalls = mutableListOf<List<Any?>>()
     val flushCalls = mutableListOf<String>()
+    var unsent: PendingPage? = null
 
     override suspend fun sync(
         server: Server,
@@ -727,6 +810,11 @@ internal class FakeReadProgressSyncEngine : ReadProgressSyncEngine {
         syncCalls.add(listOf(server.id, bookId, page, completed))
         return KomgaResult.Success(Unit)
     }
+
+    override suspend fun flushBook(
+        server: Server,
+        bookId: String,
+    ): PendingPage? = unsent
 
     override suspend fun flushPending(server: Server) {
         flushCalls.add(server.id)
@@ -888,7 +976,7 @@ private object NoOpPrefetchStore : PrefetchStore {
         resourcePath: String,
         resourceKind: String,
         variant: String,
-        bytes: ByteArray,
+        source: okio.Source,
         etag: String?,
     ): PrefetchEntry =
         PrefetchEntry(
@@ -898,7 +986,7 @@ private object NoOpPrefetchStore : PrefetchStore {
             resourceKind = resourceKind,
             variant = variant,
             file = File("/noop"),
-            sizeBytes = bytes.size.toLong(),
+            sizeBytes = 0L,
             fetchedAt = 0L,
             lastAccessedAt = 0L,
             etag = etag,
@@ -917,7 +1005,16 @@ private object NoOpPrefetchStore : PrefetchStore {
         bookId: String,
     ): List<PrefetchEntry> = emptyList()
 
-    override suspend fun listByServer(serverId: String): List<PrefetchEntry> = emptyList()
+    override suspend fun listExpired(
+        fetchedBefore: Long,
+        limit: Int,
+    ): List<PrefetchEntry> = emptyList()
+
+    override suspend fun listOutside(
+        serverId: String,
+        bookIds: Set<String>,
+        limit: Int,
+    ): List<PrefetchEntry> = emptyList()
 
     override suspend fun listAll(): List<PrefetchEntry> = emptyList()
 
@@ -965,4 +1062,6 @@ private object NoOpThumbnailStore : ThumbnailStore {
         bookId: String,
         pageNumber: Int,
     ): File? = null
+
+    override suspend fun deleteByServer(serverId: String) = Unit
 }

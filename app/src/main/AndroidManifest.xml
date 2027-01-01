@@ -5,6 +5,8 @@
     <!-- M4 バックグラウンド継続: 背面かつPrefetch稼働中のFGS昇格と進捗通知に必要 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- API34以降、先読みをユーザー開始のデータ転送ジョブとして継続するのに必要 -->
+    <uses-permission android:name="android.permission.RUN_USER_INITIATED_JOBS" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- 電池最適化除外要求ダイアログ(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)に必要。
          これが無いとlaunch時にSecurityExceptionが投げられ、runCatchingで握り潰されて何も起きない。 -->
@@ -16,7 +18,8 @@
         android:icon="@drawable/ic_launcher"
         android:label="@string/app_name"
         android:localeConfig="@xml/locales_config"
-        android:theme="@style/Theme.KomRD">
+        android:theme="@style/Theme.KomRD"
+        android:usesCleartextTraffic="true">
         <activity
             android:name=".MainActivity"
             android:exported="true">
@@ -32,10 +35,9 @@
             android:foregroundServiceType="dataSync"
             android:exported="false" />
 
-        <!-- API34+経路のUIDT(JobScheduler userInitiated)によるFGSホールド。 -->
+        <!-- API34+経路のユーザー開始データ転送ジョブ。 -->
         <service
             android:name="dev.komrd.core.prefetch.background.PrefetchJobService"
-            android:foregroundServiceType="dataSync"
             android:permission="android.permission.BIND_JOB_SERVICE"
             android:exported="false" />
 

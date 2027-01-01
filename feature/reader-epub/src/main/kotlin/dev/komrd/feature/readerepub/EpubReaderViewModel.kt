@@ -6,6 +6,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.komrd.core.common.error.KomgaError
 import dev.komrd.core.common.result.KomgaResult
 import dev.komrd.core.data.epub.EpubRepository
+import dev.komrd.core.data.epub.EpubResourceLoader
 import dev.komrd.core.data.prefetch.NextBookResolver
 import dev.komrd.core.data.server.ServerRepository
 import dev.komrd.core.datastore.PrefetchSettingsStore
@@ -14,12 +15,13 @@ import dev.komrd.core.model.EpubLocator
 import dev.komrd.core.model.EpubManifest
 import dev.komrd.core.model.ReadingContext
 import dev.komrd.core.model.Server
-import dev.komrd.core.network.KomgaClientFactory
 import dev.komrd.core.prefetch.PrefetchContext
 import dev.komrd.core.prefetch.PrefetchContextStore
 import dev.komrd.core.prefetch.PrefetchController
 import dev.komrd.core.prefetch.PrefetchState
+import dev.komrd.core.prefetch.di.ApplicationScope
 import dev.komrd.core.sync.EpubProgressSyncEngine
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -29,7 +31,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import okhttp3.Call
+import java.io.File
 import javax.inject.Inject
 
 sealed interface EpubReaderUiState {
@@ -61,8 +63,10 @@ class EpubReaderViewModel
         private val prefetchSettingsStore: PrefetchSettingsStore,
         private val prefetchContextStore: PrefetchContextStore,
         private val nextBookResolver: NextBookResolver,
-        private val clientFactory: KomgaClientFactory,
-    ) : ViewModel() {
+        private val resourceLoader: EpubResourceLoader,
+        @ApplicationScope private val applicationScope: CoroutineScope,
+    ) : ViewModel(),
+        EpubWebViewHost {
         private val uiStateFlow = MutableStateFlow<EpubReaderUiState>(EpubReaderUiState.Loading)
         val uiState: StateFlow<EpubReaderUiState> = uiStateFlow.asStateFlow()
 
@@ -72,6 +76,15 @@ class EpubReaderViewModel
         private var loadedServer: Server? = null
         private var loadedBook: BookDetail? = null
         private var prefetchStateJob: Job? = null
+
+        /** サーバが受け付ける読書位置。章のhrefごとに、章内の進捗の昇順。 */
+        private var positions: Map<String, List<EpubLocator>> = emptyMap()
+
+        /** サーバ上の読書位置を取得できていない。分からないまま送ると、進んだ位置を章頭で上書きしてしまう。 */
+        private var serverPositionUnknown = false
+
+        // 送信が済んでいない位置。送信前に画面を閉じた場合はonClearedで送る。
+        private var unsyncedLocator: EpubLocator? = null
 
         // 進捗同期のsettleキュー。章切替/スクロールでlocatorを積み、debounce後にPUT /progression。
         // locatorはhref(章)+totalProgression(章インデックス+章内進捗)を含むためdistinctUntilChangedで
@@ -143,7 +156,7 @@ class EpubReaderViewModel
                     position = clamped,
                 )
             uiStateFlow.value = current.copy(currentChapterIndex = clamped, locator = locator)
-            settleFlow.value = locator
+            enqueueSync(locator)
             contextSaveFlow.value = clamped
             // startが済むまでは前に読んでいたBookに束縛されている。現在位置はstart時に渡す。
             if (prefetchController.boundBookId == current.book.id) prefetchController.onPageChanged(clamped)
@@ -158,12 +171,16 @@ class EpubReaderViewModel
         /** [EpubReaderScreen]がサーバ別OkHttp(認証/TLS)でリソース取得するためのServer。 */
         fun serverFor(): Server? = loadedServer
 
-        /**
-         * [EpubReaderScreen]のWebView `shouldInterceptRequest`が使うサーバ別OkHttp [Call.Factory]。
-         * [KomgaClientFactory.clientFor]のOkHttpClientは認証Interceptor/TLS設定を内包するため、
-         * これでリソース取得すれば認証/TLSがWebView経由でも共有される(最大ハマり回避)。
-         */
-        fun callFactoryFor(server: Server): Call.Factory = clientFactory.clientFor(server).okHttpClient
+        override suspend fun loadResource(href: String): File? {
+            val server = loadedServer
+            val ready = uiStateFlow.value as? EpubReaderUiState.Ready
+            if (server == null || ready == null) return null
+            val isChapter = ready.manifest.readingOrder.any { it.href == href }
+            val result = resourceLoader.load(server, ready.book.id, href, isChapter)
+            return (result as? KomgaResult.Success)?.value
+        }
+
+        override fun onChapterLinkFollowed(chapterIndex: Int) = setCurrentChapter(chapterIndex)
 
         /** 前章へ。 */
         fun prevChapter() {
@@ -171,7 +188,7 @@ class EpubReaderViewModel
             setCurrentChapter(current.currentChapterIndex - 1)
         }
 
-        fun onScrollProgression(progression: Float) {
+        override fun onScrollProgression(progression: Float) {
             val current = uiStateFlow.value as? EpubReaderUiState.Ready ?: return
             val chapterIndex = current.currentChapterIndex
             val chapter = current.manifest.readingOrder.getOrNull(chapterIndex) ?: return
@@ -184,6 +201,11 @@ class EpubReaderViewModel
                     position = chapterIndex,
                 )
             uiStateFlow.value = current.copy(locator = locator)
+            enqueueSync(locator)
+        }
+
+        private fun enqueueSync(locator: EpubLocator) {
+            unsyncedLocator = locator
             settleFlow.value = locator
         }
 
@@ -209,9 +231,11 @@ class EpubReaderViewModel
                         val manifest = manifestResult.value
                         val book = bookDetailStub(server, bookId, manifest)
                         loadedBook = book
-                        // 未送信の進捗を先に送り、サーバから読み取る再開位置を最新にする(他book含むServer単位)。
-                        epubProgressSyncEngine.flushPending(server)
-                        val resumeLocator = loadProgressionOrNull(server, bookId)
+                        // この本の未送信の進捗を先に送り、サーバから読み取る再開位置を最新にする。
+                        val unsent = epubProgressSyncEngine.flushBook(server, bookId)
+                        // 他の本の分は読書の開始を待たせない。
+                        applicationScope.launch { epubProgressSyncEngine.flushPending(server) }
+                        val resumeLocator = unsent ?: loadProgression(server, bookId)
                         val initialChapter = resumeLocator?.let { chapterIndexFor(it, manifest) } ?: 0
                         val locator =
                             resumeLocator ?: locatorForChapter(initialChapter, manifest)
@@ -222,20 +246,34 @@ class EpubReaderViewModel
                                 currentChapterIndex = initialChapter,
                                 locator = locator,
                             )
+                        viewModelScope.launch { loadPositions(server, bookId) }
                         startPrefetch(server, book, readListId)
                     }
                 }
             }
         }
 
-        private suspend fun loadProgressionOrNull(
+        private suspend fun loadProgression(
             server: Server,
             bookId: String,
-        ): EpubLocator? =
-            when (val result = epubRepository.loadProgression(server, bookId)) {
-                is KomgaResult.Success -> result.value
-                is KomgaResult.Failure -> null
+        ): EpubLocator? {
+            val result = epubRepository.loadProgression(server, bookId)
+            serverPositionUnknown = result is KomgaResult.Failure
+            return (result as? KomgaResult.Success)?.value
+        }
+
+        private suspend fun loadPositions(
+            server: Server,
+            bookId: String,
+        ) {
+            val result = epubRepository.loadPositions(server, bookId)
+            if (result is KomgaResult.Success) {
+                positions =
+                    result.value
+                        .groupBy { it.href }
+                        .mapValues { (_, locators) -> locators.sortedBy { it.progression ?: 0f } }
             }
+        }
 
         /** locator.hrefがmanifest.readingOrderにあればそのindex、無ければ0。 */
         private fun chapterIndexFor(
@@ -274,12 +312,39 @@ class EpubReaderViewModel
             return (base + per * intraChapterProgression).coerceIn(0f, 1f)
         }
 
-        private fun syncCurrent(locator: EpubLocator) {
-            val server = loadedServer ?: return
-            val book = loadedBook ?: return
-            viewModelScope.launch {
-                epubProgressSyncEngine.sync(server, book.id, locator)
-            }
+        private suspend fun syncCurrent(locator: EpubLocator) {
+            val server = loadedServer
+            val book = loadedBook
+            if (server == null || book == null) return
+            if (serverPositionUnknown && !isAheadOfServer(server, book.id, locator)) return
+            epubProgressSyncEngine.sync(server, book.id, snapToPosition(locator))
+            if (unsyncedLocator == locator) unsyncedLocator = null
+        }
+
+        /** サーバ上の位置を取り直し、[locator]で上書きしても戻らないと分かればtrue。 */
+        private suspend fun isAheadOfServer(
+            server: Server,
+            bookId: String,
+            locator: EpubLocator,
+        ): Boolean {
+            val saved = epubRepository.loadProgression(server, bookId)
+            if (saved !is KomgaResult.Success) return false
+            serverPositionUnknown = (saved.value?.totalProgression ?: 0f) > (locator.totalProgression ?: 0f)
+            return !serverPositionUnknown
+        }
+
+        /**
+         * Komgaはpositionsの最後を超える進捗を拒否するため、直前のpositionへ寄せる。
+         * positionsを取得できていなければ、必ず受け付けられる章頭を送る。
+         */
+        private fun snapToPosition(locator: EpubLocator): EpubLocator {
+            val reached =
+                positions[locator.href]?.lastOrNull { (it.progression ?: 0f) <= (locator.progression ?: 0f) }
+            return locator.copy(
+                progression = reached?.progression ?: 0f,
+                totalProgression = reached?.totalProgression ?: locator.totalProgression,
+                position = reached?.position,
+            )
         }
 
         private suspend fun startPrefetch(
@@ -371,6 +436,7 @@ class EpubReaderViewModel
             // M4継続方針: PrefetchControllerはApplication SingletonでVMライフサイクルを超えて常駐。
             // stop()は呼ばない(リーダー画面離脱後もバックグラウンドで完了まで継続)。
             prefetchStateJob?.cancel()
+            unsyncedLocator?.let { locator -> applicationScope.launch { syncCurrent(locator) } }
         }
     }
 

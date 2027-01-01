@@ -9,6 +9,7 @@ import dagger.hilt.components.SingletonComponent
 import dev.komrd.core.cache.BitmapFactoryThumbnailStore
 import dev.komrd.core.cache.PrefetchStore
 import dev.komrd.core.cache.PrefetchStoreImpl
+import dev.komrd.core.cache.ResourceCache
 import dev.komrd.core.cache.ThumbnailStore
 import dev.komrd.core.database.dao.PrefetchIndexDao
 import java.io.File
@@ -23,6 +24,10 @@ object CacheModule {
         @ApplicationContext context: Context,
         dao: PrefetchIndexDao,
     ): PrefetchStore = PrefetchStoreImpl(dao, File(context.filesDir, "prefetch"))
+
+    @Provides
+    @Singleton
+    fun provideResourceCache(store: PrefetchStore): ResourceCache = ResourceCache(store)
 
     @Provides
     @Singleton

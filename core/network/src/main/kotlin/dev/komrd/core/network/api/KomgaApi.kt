@@ -16,7 +16,6 @@ import dev.komrd.core.network.dto.SettingsDto
 import dev.komrd.core.network.dto.SettingsUpdateDto
 import dev.komrd.core.network.dto.UserDto
 import dev.komrd.core.network.dto.WPPublicationDto
-import dev.komrd.core.network.dto.WhoAmIDto
 import okhttp3.ResponseBody
 import retrofit2.Response
 import retrofit2.http.Body
@@ -27,6 +26,7 @@ import retrofit2.http.POST
 import retrofit2.http.PUT
 import retrofit2.http.Path
 import retrofit2.http.Query
+import retrofit2.http.Streaming
 
 @Suppress("TooManyFunctions")
 interface KomgaApi {
@@ -55,6 +55,8 @@ interface KomgaApi {
         @Path("seriesId") seriesId: String,
     ): SeriesDto
 
+    /** 本文は読み出すまで受信しない。呼出側が必ずcloseする。 */
+    @Streaming
     @GET("api/v1/books/{bookId}/pages/{pageNumber}")
     suspend fun getBookPage(
         @Path("bookId") bookId: String,
@@ -76,10 +78,18 @@ interface KomgaApi {
         @Path("bookId") bookId: String,
     ): List<BookPageDto>
 
-    @GET("api/v1/readlists/{readListId}/books")
-    suspend fun listReadListBooks(
+    /** Series内の次のBook。末尾なら404。 */
+    @GET("api/v1/books/{bookId}/next")
+    suspend fun getNextBook(
+        @Path("bookId") bookId: String,
+    ): BookDto
+
+    /** Read List内の次のBook。末尾なら404。 */
+    @GET("api/v1/readlists/{readListId}/books/{bookId}/next")
+    suspend fun getNextBookInReadList(
         @Path("readListId") readListId: String,
-    ): List<BookDto>
+        @Path("bookId") bookId: String,
+    ): BookDto
 
     /**
      * `GET /api/v1/readlists/{id}/books` の Paging 対応版（M5 で ReadList 詳細画面の Pager に使用）。
@@ -141,9 +151,6 @@ interface KomgaApi {
         @Body request: ReadProgressUpdateDto,
     ): Response<Unit>
 
-    @GET("api/v1/users/me")
-    suspend fun whoami(): WhoAmIDto
-
     @GET("api/v1/settings")
     suspend fun getSettings(): SettingsDto
 
@@ -160,6 +167,8 @@ interface KomgaApi {
         @Path("bookId") bookId: String,
     ): WPPublicationDto
 
+    /** 本文は読み出すまで受信しない。呼出側が必ずcloseする。 */
+    @Streaming
     @GET("api/v1/books/{bookId}/resource/{resource}")
     suspend fun getBookEpubResource(
         @Path("bookId") bookId: String,
