@@ -234,7 +234,7 @@ private fun MeasureScope.placeLabelAndIcon(
 }
 
 internal object NavigationBarDefaults {
-    internal val NavigationBarHeight: Dp = 80.0.dp
+    internal val NavigationBarHeight: Dp = 68.0.dp
     val containerColor: Color @Composable get() = KomrdTheme.colors.background
 
     val windowInsets: WindowInsets
@@ -246,7 +246,7 @@ internal object NavigationBarDefaults {
 
 object NavigationBarItemDefaults {
     internal val NavigationBarItemHorizontalPadding: Dp = 8.dp
-    internal val NavigationBarItemVerticalPadding: Dp = 18.dp
+    internal val NavigationBarItemVerticalPadding: Dp = 11.dp
     internal const val ItemAnimationDurationMillis: Int = 100
 
     @Composable

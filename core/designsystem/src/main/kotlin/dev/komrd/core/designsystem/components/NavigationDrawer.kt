@@ -1,5 +1,6 @@
 package dev.komrd.core.designsystem.components
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -171,6 +173,8 @@ fun ModalNavigationDrawer(
 
     Box(modifier.fillMaxSize()) {
         content()
+        // 画面側のBackHandlerより後に登録し、開いている間は閉じる操作を優先する。
+        BackHandler(enabled = progress > 0f) { scope.launch { drawerState.close() } }
 
         // Scrim: 開時のみ表示、タップで閉じる。ドラッグで閉じる方向へ追従。
         if (progress > 0f) {
@@ -274,7 +278,7 @@ fun ModalDrawerSheet(
         contentColor = KomrdTheme.colors.onBackground,
         shadowElevation = 16.dp,
     ) {
-        Column(modifier = Modifier.fillMaxWidth(), content = content)
+        Column(modifier = Modifier.fillMaxWidth().statusBarsPadding(), content = content)
     }
 }
 

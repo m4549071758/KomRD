@@ -5,52 +5,25 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 
-val Black: Color = Color(0xFF000000)
-val Gray900: Color = Color(0xFF282828)
-val Gray800: Color = Color(0xFF4b4b4b)
-val Gray700: Color = Color(0xFF5e5e5e)
-val Gray600: Color = Color(0xFF727272)
-val Gray500: Color = Color(0xFF868686)
-val Gray400: Color = Color(0xFFC7C7C7)
-val Gray300: Color = Color(0xFFDFDFDF)
-val Gray200: Color = Color(0xFFE2E2E2)
-val Gray100: Color = Color(0xFFF7F7F7)
-val Gray50: Color = Color(0xFFFFFFFF)
-val White: Color = Color(0xFFFFFFFF)
+private val White = Color(0xFFFFFFFF)
+private val Black = Color(0xFF000000)
 
-val Red900: Color = Color(0xFF520810)
-val Red800: Color = Color(0xFF950f22)
-val Red700: Color = Color(0xFFbb032a)
-val Red600: Color = Color(0xFFde1135)
-val Red500: Color = Color(0xFFf83446)
-val Red400: Color = Color(0xFFfc7f79)
-val Red300: Color = Color(0xFFffb2ab)
-val Red200: Color = Color(0xFFffd2cd)
-val Red100: Color = Color(0xFFffe1de)
-val Red50: Color = Color(0xFFfff0ee)
-
-val Blue900: Color = Color(0xFF276EF1)
-val Blue800: Color = Color(0xFF3F7EF2)
-val Blue700: Color = Color(0xFF578EF4)
-val Blue600: Color = Color(0xFF6F9EF5)
-val Blue500: Color = Color(0xFF87AEF7)
-val Blue400: Color = Color(0xFF9FBFF8)
-val Blue300: Color = Color(0xFFB7CEFA)
-val Blue200: Color = Color(0xFFCFDEFB)
-val Blue100: Color = Color(0xFFE7EEFD)
-val Blue50: Color = Color(0xFFFFFFFF)
-
-val Green950: Color = Color(0xFF0B4627)
-val Green900: Color = Color(0xFF16643B)
-val Green800: Color = Color(0xFF1A7544)
-val Green700: Color = Color(0xFF178C4E)
-val Green600: Color = Color(0xFF1DAF61)
-val Green500: Color = Color(0xFF1FC16B)
-val Green400: Color = Color(0xFF3EE089)
-val Green300: Color = Color(0xFF84EBB4)
-val Green200: Color = Color(0xFFC2F5DA)
-val Green100: Color = Color(0xFFD0FBE9)
-val Green50: Color = Color(0xFFE0FAEC)
+// 表紙の色を引き立てるため、UI自体は無彩色に近い階調だけで組む。
+private val Ink950 = Color(0xFF0B0C10)
+private val Ink900 = Color(0xFF15171C)
+private val Ink850 = Color(0xFF1B1D23)
+private val Ink700 = Color(0xFF32363F)
+private val Ink600 = Color(0xFF575D69)
+private val Ink500 = Color(0xFF6B7280)
+private val Ink400 = Color(0xFF8E95A3)
+private val Ink300 = Color(0xFFA9AFBB)
+private val Ink200 = Color(0xFFD5D9E1)
+private val Ink100 = Color(0xFFEEF0F4)
+private val Ink50 = Color(0xFFF4F5F7)
+private val Red600 = Color(0xFFC8102E)
+private val Red300 = Color(0xFFFFA19B)
+private val Green700 = Color(0xFF137A43)
+private val Green400 = Color(0xFF3EE089)
 
 @Immutable
 data class Colors(
@@ -83,60 +56,54 @@ data class Colors(
 
 internal val LightColors =
     Colors(
-        primary = Blue900,
+        primary = Ink900,
         onPrimary = White,
-        secondary = Gray400,
-        onSecondary = Black,
-        tertiary = Blue900,
+        secondary = Ink400,
+        onSecondary = Ink950,
+        tertiary = Ink700,
         onTertiary = White,
-        surface = Gray200,
-        onSurface = Black,
+        surface = White,
+        onSurface = Ink900,
         error = Red600,
         onError = White,
-        success = Green600,
+        success = Green700,
         onSuccess = White,
-        disabled = Gray100,
-        onDisabled = Gray500,
-        background = White,
-        onBackground = Black,
-        outline = Gray300,
-        transparent = Color.Transparent,
-        white = White,
-        black = Black,
-        text = Black,
-        textSecondary = Gray700,
-        textDisabled = Gray400,
+        disabled = Ink200,
+        onDisabled = Ink500,
+        background = Ink100,
+        onBackground = Ink900,
+        outline = Ink200,
+        text = Ink900,
+        textSecondary = Ink600,
+        textDisabled = Ink400,
         scrim = Color.Black.copy(alpha = 0.32f),
-        elevation = Gray700,
+        elevation = Ink600,
     )
 
 internal val DarkColors =
     Colors(
-        primary = Blue700,
-        onPrimary = White,
-        secondary = Gray400,
+        primary = Ink50,
+        onPrimary = Ink950,
+        secondary = Ink500,
         onSecondary = White,
-        tertiary = Blue300,
-        onTertiary = Black,
-        surface = Gray900,
-        onSurface = White,
-        error = Red400,
-        onError = Black,
-        success = Green700,
-        onSuccess = Black,
-        disabled = Gray700,
-        onDisabled = Gray500,
-        background = Black,
-        onBackground = White,
-        outline = Gray800,
-        transparent = Color.Transparent,
-        white = White,
-        black = Black,
-        text = White,
-        textSecondary = Gray300,
-        textDisabled = Gray600,
+        tertiary = Ink200,
+        onTertiary = Ink950,
+        surface = Ink850,
+        onSurface = Ink50,
+        error = Red300,
+        onError = Ink950,
+        success = Green400,
+        onSuccess = Ink950,
+        disabled = Ink700,
+        onDisabled = Ink400,
+        background = Ink950,
+        onBackground = Ink50,
+        outline = Ink700,
+        text = Ink50,
+        textSecondary = Ink300,
+        textDisabled = Ink500,
         scrim = Color.Black.copy(alpha = 0.72f),
-        elevation = Gray200,
+        elevation = Ink200,
     )
 
 val LocalColors = staticCompositionLocalOf { LightColors }

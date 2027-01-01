@@ -5,12 +5,16 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
 @Composable
 fun fontFamily() = FontFamily.Default
+
+/** 見出し専用。1ウェイトだけを同梱している。 */
+private val HeadingFontFamily = FontFamily(Font(R.font.zen_kaku_gothic_new_black, FontWeight.Black))
 
 data class Typography(
     val h1: TextStyle,
@@ -31,22 +35,22 @@ private val defaultTypography =
     Typography(
         h1 =
             TextStyle(
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.Black,
                 fontSize = 24.sp,
                 lineHeight = 32.sp,
                 letterSpacing = 0.sp,
             ),
         h2 =
             TextStyle(
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.Black,
                 fontSize = 20.sp,
                 lineHeight = 28.sp,
                 letterSpacing = 0.sp,
             ),
         h3 =
             TextStyle(
-                fontWeight = FontWeight.Bold,
-                fontSize = 16.sp,
+                fontWeight = FontWeight.Black,
+                fontSize = 17.sp,
                 lineHeight = 24.sp,
                 letterSpacing = 0.sp,
             ),
@@ -104,7 +108,7 @@ private val defaultTypography =
                 fontWeight = FontWeight.W500,
                 fontSize = 14.sp,
                 lineHeight = 20.sp,
-                letterSpacing = 1.sp,
+                letterSpacing = 0.sp,
             ),
         input =
             TextStyle(
@@ -120,9 +124,9 @@ fun provideTypography(): Typography {
     val fontFamily = fontFamily()
 
     return defaultTypography.copy(
-        h1 = defaultTypography.h1.copy(fontFamily = fontFamily),
-        h2 = defaultTypography.h2.copy(fontFamily = fontFamily),
-        h3 = defaultTypography.h3.copy(fontFamily = fontFamily),
+        h1 = defaultTypography.h1.copy(fontFamily = HeadingFontFamily),
+        h2 = defaultTypography.h2.copy(fontFamily = HeadingFontFamily),
+        h3 = defaultTypography.h3.copy(fontFamily = HeadingFontFamily),
         h4 = defaultTypography.h4.copy(fontFamily = fontFamily),
         body1 = defaultTypography.body1.copy(fontFamily = fontFamily),
         body2 = defaultTypography.body2.copy(fontFamily = fontFamily),
