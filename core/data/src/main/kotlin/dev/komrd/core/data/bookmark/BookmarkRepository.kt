@@ -50,6 +50,8 @@ class BookmarkRepositoryImpl(
         if (current.any { it.pageNumber == pageNumber }) {
             bookmarkDao.delete(serverId, bookId, pageNumber)
         } else {
+            // サーバが削除済みなら、しおりの持ち主がいない。
+            val accountKey = bookmarkDao.currentAccountKey(serverId) ?: return
             bookmarkDao.upsert(
                 BookmarkEntity(
                     serverId = serverId,
@@ -57,6 +59,7 @@ class BookmarkRepositoryImpl(
                     pageNumber = pageNumber,
                     note = note,
                     createdAt = System.currentTimeMillis(),
+                    accountKey = accountKey,
                 ),
             )
         }

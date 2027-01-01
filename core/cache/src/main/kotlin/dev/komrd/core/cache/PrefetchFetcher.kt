@@ -43,11 +43,10 @@ internal class PrefetchFetcher(
                 serverId = data.serverId,
                 bookId = data.bookId,
                 resourcePath = data.pageNumber.toString(),
-                resourceKind = PrefetchStore.RESOURCE_KIND_PAGE,
                 variant = data.variant,
             )
         val page =
-            when (val result = cache.getOrFetch(key) { openPage() }) {
+            when (val result = cache.getOrFetch(key, PrefetchStore.RESOURCE_KIND_PAGE) { openPage() }) {
                 is KomgaResult.Success -> result.value
                 is KomgaResult.Failure -> throw IOException("Page fetch failed: ${result.error.message}")
             }

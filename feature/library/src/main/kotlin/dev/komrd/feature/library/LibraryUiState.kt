@@ -17,7 +17,11 @@ data class ServerLibraries(
     val error: KomgaError? = null,
     /** 取得の完了待ち。 */
     val loading: Boolean = false,
-)
+    /** コレクションかリードリストを取得できず、前回の内容(無ければ空)で代用している。 */
+    val incomplete: Boolean = false,
+) {
+    val needsRefresh: Boolean get() = error != null || incomplete
+}
 
 /** ライブラリ画面のUI状態。 */
 data class LibraryUiState(

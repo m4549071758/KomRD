@@ -16,12 +16,14 @@ import dev.komrd.core.database.MIGRATION_5_6
 import dev.komrd.core.database.MIGRATION_6_7
 import dev.komrd.core.database.MIGRATION_7_8
 import dev.komrd.core.database.MIGRATION_8_9
+import dev.komrd.core.database.MIGRATION_9_10
 import dev.komrd.core.database.crypto.KeystoreSecretCipher
 import dev.komrd.core.database.crypto.SecretCipher
 import dev.komrd.core.database.dao.BookmarkDao
 import dev.komrd.core.database.dao.EpubProgressQueueDao
 import dev.komrd.core.database.dao.PrefetchIndexDao
 import dev.komrd.core.database.dao.ReadProgressQueueDao
+import dev.komrd.core.database.dao.ServerAccountDao
 import dev.komrd.core.database.dao.ServerTrustDao
 import dev.komrd.core.database.dao.ServersDao
 import javax.inject.Singleton
@@ -45,11 +47,16 @@ object DatabaseModule {
                 MIGRATION_6_7,
                 MIGRATION_7_8,
                 MIGRATION_8_9,
+                MIGRATION_9_10,
             ).build()
 
     @Provides
     @Singleton
     fun provideServersDao(db: KomrdDatabase): ServersDao = db.serversDao()
+
+    @Provides
+    @Singleton
+    fun provideServerAccountDao(db: KomrdDatabase): ServerAccountDao = db.serverAccountDao()
 
     @Provides
     @Singleton

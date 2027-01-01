@@ -29,6 +29,7 @@ fun Server.toEntity(
         secretCiphertext = encrypted.ciphertext,
         secretIv = encrypted.iv,
         createdAt = createdAt,
+        accountKey = accountKey,
     )
 }
 
@@ -45,5 +46,5 @@ fun ServerEntity.toDomain(cipher: SecretCipher): Server {
                 )
             else -> error("未知のauthType: $authType (server=$id)")
         }
-    return Server(id = id, name = name, baseUrl = baseUrl, auth = auth)
+    return Server(id = id, name = name, baseUrl = baseUrl, auth = auth, accountKey = accountKey)
 }

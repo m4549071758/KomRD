@@ -70,6 +70,7 @@ class PrefetchWorkerFactoryTest {
             FakeReaderRepository(bookDetailSuccess()),
             FakePrefetchController(),
             FakePrefetchSettingsStore(),
+            fetchPolicy(),
         )
 
     private fun bookDetailSuccess(): KomgaResult<BookDetail> =

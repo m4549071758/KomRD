@@ -457,6 +457,7 @@ class PrefetchControllerImplTest {
         enabled: Flow<Boolean> = flowOf(true),
         epubRepository: EpubRepository? = null,
         resourceFetcher: ResourceFetcher? = null,
+        networkPolicy: NetworkPolicy = NoOpNetworkPolicy,
     ): PrefetchControllerImpl {
         // backgroundScope自身のdispatcherを使う（advanceUntilIdleで確実に進めるため）
         val dispatcher = scope.coroutineContext[ContinuationInterceptor] as CoroutineDispatcher
@@ -471,6 +472,7 @@ class PrefetchControllerImplTest {
             dispatcher = dispatcher,
             epubRepository = epubRepository,
             resourceFetcher = resourceFetcher,
+            networkPolicy = networkPolicy,
         )
     }
 
@@ -549,6 +551,82 @@ class PrefetchControllerImplTest {
         }
 
     @Test
+    fun epub_preparationWaitsForAllowedNetwork_andGivenManifestIsReused() =
+        runTest {
+            val policy = FakeNetworkPolicy(NetworkDecision.Pause(NetworkPauseReason.MobileBlocked))
+            val books = FakeEpubRepository(manifest = SMALL_EPUB)
+            val resources = FakeResourceFetcher()
+            val ctrl =
+                controller(
+                    this,
+                    FakePageFetcher(),
+                    FakePrefetchStore(),
+                    parallelism = 1,
+                    epubRepository = books,
+                    resourceFetcher = resources,
+                    networkPolicy = policy,
+                )
+            val epub = book("b1", emptyList(), BookMediaProfile.EPUB)
+
+            ctrl.start(server(), epub, currentPageNumber = 0, nextBooks = emptyList(), epubManifest = SMALL_EPUB)
+            ctrl.setNextBooks("s1", "b1", listOf(NextBook("b2", 3, BookMediaProfile.EPUB)))
+            advanceUntilIdle()
+            assertTrue("禁止中は一切通信しない", books.manifestRequests.isEmpty() && resources.calls.isEmpty())
+
+            policy.emit(NetworkDecision.Run)
+            advanceUntilIdle()
+            ctrl.stop()
+            assertEquals("表示側の目次を使い回す", listOf("b2"), books.manifestRequests)
+        }
+
+    @Test
+    fun nextBooks_areAddedAfterStart_forEveryMediaCombination() =
+        runTest {
+            for (current in listOf(BookMediaProfile.EPUB, BookMediaProfile.IMAGE)) {
+                val pages = FakePageFetcher()
+                val resources = FakeResourceFetcher()
+                val store = FakePrefetchStore()
+                val ctrl =
+                    controller(
+                        this,
+                        pages,
+                        store,
+                        parallelism = 1,
+                        epubRepository = FakeEpubRepository(manifest = SMALL_EPUB),
+                        resourceFetcher = resources,
+                    )
+                ctrl.start(server(), book("b1", listOf(1), current), 0, emptyList(), SMALL_EPUB)
+                ctrl.setNextBooks(
+                    "s1",
+                    "b1",
+                    listOf(
+                        NextBook("epub", 9, BookMediaProfile.EPUB),
+                        NextBook("pdf", 1, BookMediaProfile.PDF),
+                        NextBook("image", 1, BookMediaProfile.IMAGE),
+                    ),
+                )
+                advanceUntilIdle()
+                ctrl.stop()
+
+                val fetched = resources.calls.filter { it.first == "epub" }.map { it.second }
+                assertEquals("$current", listOf("ch1.xhtml", "style.css"), fetched)
+                assertTrue("$current", store.isCachedResource("s1", "pdf", "1", "jpeg"))
+                assertTrue("$current", store.isCachedResource("s1", "image", "1", PrefetchStore.VARIANT_FULL))
+            }
+        }
+
+    private companion object {
+        val SMALL_EPUB =
+            EpubManifest(
+                readingOrder = listOf(EpubChapter("ch1.xhtml", "application/xhtml+xml", null)),
+                toc = emptyList(),
+                resources = listOf(EpubResource("style.css", "text/css", null)),
+                title = null,
+                readingProgression = null,
+            )
+    }
+
+    @Test
     fun epubBook_manifestLoadFailure_skipsPrefetchGracefully() =
         runTest {
             val fetcher = FakePageFetcher()
@@ -597,10 +675,15 @@ class FakeEpubRepository(
     private val manifest: EpubManifest? = null,
     private val manifestResult: KomgaResult<EpubManifest>? = null,
 ) : EpubRepository {
+    val manifestRequests = mutableListOf<String>()
+
     override suspend fun loadManifest(
         server: Server,
         bookId: String,
-    ): KomgaResult<EpubManifest> = manifestResult ?: KomgaResult.Success(manifest!!)
+    ): KomgaResult<EpubManifest> {
+        manifestRequests += bookId
+        return manifestResult ?: KomgaResult.Success(manifest!!)
+    }
 
     override suspend fun loadResource(
         server: Server,

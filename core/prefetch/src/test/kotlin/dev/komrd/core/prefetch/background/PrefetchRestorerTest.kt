@@ -8,7 +8,12 @@ import dev.komrd.core.model.BookPage
 import dev.komrd.core.model.NextBook
 import dev.komrd.core.model.Server
 import dev.komrd.core.prefetch.FakePrefetchController
+import dev.komrd.core.prefetch.NetworkDecision
+import dev.komrd.core.prefetch.NetworkPauseReason
+import dev.komrd.core.prefetch.NetworkPolicy
 import dev.komrd.core.prefetch.PrefetchContext
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -56,6 +61,7 @@ class PrefetchRestorerTest {
                     FakeReaderRepository(KomgaResult.Success(book("b1"))),
                     controller,
                     FakePrefetchSettingsStore(),
+                    fetchPolicy(),
                 )
 
             assertFalse(restorer.restore())
@@ -73,6 +79,7 @@ class PrefetchRestorerTest {
                     FakeReaderRepository(KomgaResult.Success(book("b1"))),
                     controller,
                     FakePrefetchSettingsStore(enabled = false),
+                    fetchPolicy(),
                 )
 
             assertFalse(restorer.restore())
@@ -91,6 +98,7 @@ class PrefetchRestorerTest {
                     FakeReaderRepository(KomgaResult.Success(book("b1"))),
                     controller,
                     FakePrefetchSettingsStore(),
+                    fetchPolicy(),
                 )
 
             assertFalse(restorer.restore())
@@ -109,6 +117,7 @@ class PrefetchRestorerTest {
                     FakeReaderRepository(KomgaResult.Failure(KomgaError.Network("net"))),
                     controller,
                     FakePrefetchSettingsStore(),
+                    fetchPolicy(),
                 )
 
             assertFalse(restorer.restore())
@@ -130,6 +139,7 @@ class PrefetchRestorerTest {
                     FakeReaderRepository(KomgaResult.Success(book("b1"))),
                     controller,
                     FakePrefetchSettingsStore(),
+                    fetchPolicy(),
                 )
 
             assertTrue(restorer.restore())
@@ -137,5 +147,54 @@ class PrefetchRestorerTest {
             assertEquals("b1", call?.book?.id)
             assertEquals(3, call?.currentPage)
             assertEquals(listOf(NextBook("b2", 30), NextBook("b3", 8)), call?.nextBooks)
+        }
+
+    @Test
+    fun restore_afterAccountChanged_doesNotContinueForPreviousUser() =
+        runTest {
+            val controller = FakePrefetchController()
+            val context = PrefetchContext("s1", "b1", 3, emptyList(), accountKey = "alice")
+            val reader = FakeReaderRepository(KomgaResult.Success(book("b1")))
+            val restorer =
+                PrefetchRestorer(
+                    FakePrefetchContextStore(context),
+                    FakeServerRepository(mapOf("s1" to server.copy(accountKey = "bob"))),
+                    reader,
+                    controller,
+                    FakePrefetchSettingsStore(),
+                    fetchPolicy(),
+                )
+
+            assertFalse(restorer.restore())
+            assertEquals(0, reader.loads)
+        }
+
+    @Test
+    fun restore_onBlockedNetwork_waitsWithoutRequests() =
+        runTest {
+            val network = MutableStateFlow<NetworkDecision>(NetworkDecision.Pause(NetworkPauseReason.MobileBlocked))
+            val controller = FakePrefetchController()
+            val reader = FakeReaderRepository(KomgaResult.Success(book("b1")))
+            val restorer =
+                PrefetchRestorer(
+                    FakePrefetchContextStore(PrefetchContext("s1", "b1", 3, emptyList())),
+                    FakeServerRepository(mapOf("s1" to server)),
+                    reader,
+                    controller,
+                    FakePrefetchSettingsStore(),
+                    fetchPolicy(
+                        object : NetworkPolicy {
+                            override val decisions = network
+                        },
+                    ),
+                )
+
+            val restored = async { restorer.restore() }
+            testScheduler.runCurrent()
+            assertEquals(0, reader.loads)
+
+            network.value = NetworkDecision.Run
+            assertTrue(restored.await())
+            assertEquals(1, reader.loads)
         }
 }

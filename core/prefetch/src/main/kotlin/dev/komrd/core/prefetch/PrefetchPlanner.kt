@@ -1,19 +1,20 @@
 package dev.komrd.core.prefetch
 
 import dev.komrd.core.cache.PrefetchStore
+import dev.komrd.core.cache.epubResourceKindOf
 import dev.komrd.core.model.BookDetail
-import dev.komrd.core.model.EpubChapter
 import dev.komrd.core.model.EpubManifest
-import dev.komrd.core.model.EpubResource
 import dev.komrd.core.model.NextBook
 import dev.komrd.core.model.isEpub
 
+/** `nextManifests`は続きの巻のうちEPUBのもの。まだ取得できていない巻は対象に入れない。 */
 object PrefetchPlanner {
     /** 画像系ページリーダー向けWindow計算。 */
     fun plan(
         currentBook: BookDetail,
         currentPageNumber: Int,
         nextBooks: List<NextBook>,
+        nextManifests: Map<String, EpubManifest> = emptyMap(),
     ): List<PrefetchTarget> {
         val targets = mutableListOf<PrefetchTarget>()
 
@@ -24,18 +25,23 @@ object PrefetchPlanner {
             val page = currentBook.pages[i]
             targets += PrefetchTarget.page(currentBook.id, page.number, currentBook.mediaProfile)
         }
-        addNextBooks(nextBooks, targets)
+        addNextBooks(nextBooks, nextManifests, targets)
         return targets
     }
 
-    /** 読む順に各Bookの先頭〜末尾。EPUBはページ画像を持たないため対象外。 */
+    /** 読む順に各Bookの先頭〜末尾。 */
     private fun addNextBooks(
         nextBooks: List<NextBook>,
+        nextManifests: Map<String, EpubManifest>,
         targets: MutableList<PrefetchTarget>,
     ) {
-        for (nextBook in nextBooks.filterNot { it.mediaProfile.isEpub }) {
-            for (pageNumber in 1..nextBook.pagesCount) {
-                targets += PrefetchTarget.page(nextBook.bookId, pageNumber, nextBook.mediaProfile)
+        for (nextBook in nextBooks) {
+            if (nextBook.mediaProfile.isEpub) {
+                nextManifests[nextBook.bookId]?.let { addEpub(nextBook.bookId, it, fromChapter = 0, targets) }
+            } else {
+                for (pageNumber in 1..nextBook.pagesCount) {
+                    targets += PrefetchTarget.page(nextBook.bookId, pageNumber, nextBook.mediaProfile)
+                }
             }
         }
     }
@@ -45,62 +51,31 @@ object PrefetchPlanner {
         currentManifest: EpubManifest,
         currentChapterIndex: Int,
         nextBooks: List<NextBook> = emptyList(),
+        nextManifests: Map<String, EpubManifest> = emptyMap(),
     ): List<PrefetchTarget> {
         val targets = mutableListOf<PrefetchTarget>()
-        val seen = mutableSetOf<Pair<String, String>>() // (resourcePath, variant)
-
-        // 現Book: 現章以降〜readingOrder末尾。
-        val chapters = currentManifest.readingOrder
-        val startIndex = currentChapterIndex.coerceIn(0, chapters.size)
-        for (i in startIndex until chapters.size) {
-            addChapter(currentBookId, chapters[i], targets, seen)
-        }
-        // 現Bookのresources(補助リソース・章以降に紐づくCSS/画像/フォント)。
-        for (resource in currentManifest.resources) {
-            addResource(currentBookId, resource, targets, seen)
-        }
-
-        addNextBooks(nextBooks, targets)
+        addEpub(currentBookId, currentManifest, currentChapterIndex, targets)
+        addNextBooks(nextBooks, nextManifests, targets)
         return targets
     }
 
-    private fun addChapter(
+    /** [fromChapter]以降の章と、本全体の補助リソース(CSS/画像/フォント)。 */
+    private fun addEpub(
         bookId: String,
-        chapter: EpubChapter,
+        manifest: EpubManifest,
+        fromChapter: Int,
         targets: MutableList<PrefetchTarget>,
-        seen: MutableSet<Pair<String, String>>,
     ) {
-        val key = chapter.href to PrefetchStore.VARIANT_FULL
-        if (seen.add(key)) {
-            targets += PrefetchTarget.epubResource(bookId, chapter.href, PrefetchStore.RESOURCE_KIND_HTML)
+        val seen = mutableSetOf<String>()
+        for (chapter in manifest.readingOrder.drop(fromChapter.coerceAtLeast(0))) {
+            if (seen.add(chapter.href)) {
+                targets += PrefetchTarget.epubResource(bookId, chapter.href, PrefetchStore.RESOURCE_KIND_HTML)
+            }
+        }
+        for (resource in manifest.resources) {
+            if (seen.add(resource.href)) {
+                targets += PrefetchTarget.epubResource(bookId, resource.href, epubResourceKindOf(resource.type))
+            }
         }
     }
-
-    private fun addResource(
-        bookId: String,
-        resource: EpubResource,
-        targets: MutableList<PrefetchTarget>,
-        seen: MutableSet<Pair<String, String>>,
-    ) {
-        val kind = resourceKindFor(resource.type)
-        val key = resource.href to PrefetchStore.VARIANT_FULL
-        if (seen.add(key)) {
-            targets += PrefetchTarget.epubResource(bookId, resource.href, kind)
-        }
-    }
-
-    /** EPUBリソースのMIMEから[resourceKind]を判定(不明はIMAGE扱いで安全側)。 */
-    private fun resourceKindFor(type: String?): String =
-        when {
-            type == null -> PrefetchStore.RESOURCE_KIND_IMAGE
-            type.contains("css", ignoreCase = true) -> PrefetchStore.RESOURCE_KIND_CSS
-            type.contains("font", ignoreCase = true) ||
-                type.contains("woff", ignoreCase = true) ||
-                type.contains("ttf", ignoreCase = true) ||
-                type.contains("otf", ignoreCase = true) -> PrefetchStore.RESOURCE_KIND_FONT
-            type.startsWith("image/", ignoreCase = true) -> PrefetchStore.RESOURCE_KIND_IMAGE
-            type.startsWith("text/html", ignoreCase = true) ||
-                type.contains("xhtml", ignoreCase = true) -> PrefetchStore.RESOURCE_KIND_HTML
-            else -> PrefetchStore.RESOURCE_KIND_IMAGE
-        }
 }

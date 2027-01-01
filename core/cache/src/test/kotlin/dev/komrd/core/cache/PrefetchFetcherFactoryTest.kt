@@ -2,6 +2,7 @@ package dev.komrd.core.cache
 
 import coil3.decode.DataSource
 import coil3.fetch.SourceFetchResult
+import dev.komrd.core.common.result.KomgaResult
 import dev.komrd.core.model.BookPageImage
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -96,6 +97,27 @@ class PrefetchFetcherFactoryTest {
             val resultFile = result.source.fileOrNull()?.toFile()
             assertNotNull(resultFile)
             assertArrayEquals(storedBytes, resultFile!!.readBytes())
+        }
+
+    @Test
+    fun displayAndPrefetch_ofSameStylesheet_downloadOnce_evenIfKindsDiffer() =
+        runTest {
+            val cache = ResourceCache(FakePrefetchStore(temp.root))
+            val key = ResourceKey("s1", "b1", "style.css", PrefetchStore.VARIANT_FULL)
+            var downloads = 0
+
+            listOf(PrefetchStore.RESOURCE_KIND_IMAGE, epubResourceKindOf("text/css"))
+                .map { kind ->
+                    async {
+                        cache.getOrFetch(key, kind) {
+                            downloads++
+                            kotlinx.coroutines.delay(50)
+                            KomgaResult.Success(okio.Buffer().writeUtf8("body{}"))
+                        }
+                    }
+                }.awaitAll()
+
+            assertEquals(1, downloads)
         }
 
     @Test

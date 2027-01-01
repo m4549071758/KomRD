@@ -108,7 +108,7 @@ class HomeViewModel
 
         /** 前面に戻ったとき、ライブラリ一覧を取得できていないサーバがあれば取り直す。 */
         fun onResume() {
-            if (mutableState.value.serverGroups.any { it.error != null }) libraryRefreshes.tryEmit(Unit)
+            if (mutableState.value.serverGroups.any { it.needsRefresh }) libraryRefreshes.tryEmit(Unit)
         }
 
         /** サーバセレクタからの切替。選択サーバを有効化する。 */

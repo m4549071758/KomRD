@@ -4,6 +4,7 @@ import dev.komrd.core.cache.DisplayCacheTrimmer
 import dev.komrd.core.cache.PrefetchStore
 import dev.komrd.core.cache.ResourceCache
 import dev.komrd.core.cache.ResourceKey
+import dev.komrd.core.cache.epubResourceKindOf
 import dev.komrd.core.common.result.KomgaResult
 import dev.komrd.core.model.Server
 import dev.komrd.core.network.KomgaClientFactory
@@ -25,12 +26,11 @@ class EpubResourceLoader
             server: Server,
             bookId: String,
             href: String,
-            isChapter: Boolean,
+            mediaType: String?,
         ): KomgaResult<File> {
-            val kind = if (isChapter) PrefetchStore.RESOURCE_KIND_HTML else PrefetchStore.RESOURCE_KIND_IMAGE
-            val key = ResourceKey(server.id, bookId, href, kind, PrefetchStore.VARIANT_FULL)
+            val key = ResourceKey(server.id, bookId, href, PrefetchStore.VARIANT_FULL)
             val result =
-                cache.getOrFetch(key) {
+                cache.getOrFetch(key, epubResourceKindOf(mediaType)) {
                     trustStore.load(server.id)
                     when (val body = clientFactory.clientFor(server).getBookEpubResource(bookId, href)) {
                         is KomgaResult.Failure -> body

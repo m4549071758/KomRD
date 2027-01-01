@@ -32,6 +32,7 @@ fun ReaderRoute(
         onBack = onBack,
         onRetry = viewModel::retry,
         onVisiblePagesChanged = viewModel::setCurrentPage,
+        onPageMeasured = viewModel::onPageMeasured,
         onSetSpreadMode = viewModel::setSpreadMode,
         onSetReadingDirection = viewModel::setReadingDirection,
         onToggleBookmark = viewModel::toggleBookmark,

@@ -43,6 +43,7 @@ class ReaderScreenTest {
     private var lastVisiblePage = 0
     private var direction by mutableStateOf(ReadingDirection.LEFT_TO_RIGHT)
     private var spreadMode by mutableStateOf(SpreadMode.OFF)
+    private var book by mutableStateOf(BOOK)
     private val requestedPages = mutableSetOf<Int>()
 
     @Test
@@ -128,6 +129,34 @@ class ReaderScreenTest {
     }
 
     @Test
+    fun webtoon_keepsScrollOffset_whenOtherPagesGetDimensions() {
+        direction = ReadingDirection.WEBTOON
+        currentPage = 3
+        show()
+        dragUpByPages(0.6f)
+        assertEquals(3, currentPage)
+
+        compose.runOnIdle {
+            book = book.copy(pages = book.pages.map { if (it.number == 4) it else it.copy(width = 700, height = 2000) })
+        }
+        dragUpByPages(0.6f)
+
+        assertEquals("ページの途中まで進んだ位置から続く", 4, currentPage)
+    }
+
+    /** 慣性を付けずに、縦横比0.7のページの高さを単位に動かす。 */
+    private fun dragUpByPages(pages: Float) {
+        compose.onRoot().performTouchInput {
+            val distance = width / 0.7f * pages + viewConfiguration.touchSlop
+            down(Offset(width / 2f, height - 1f))
+            repeat(10) { moveBy(Offset(0f, -distance / 10), delayMillis = 50) }
+            repeat(3) { moveBy(Offset.Zero, delayMillis = 100) }
+            up()
+        }
+        compose.waitForIdle()
+    }
+
+    @Test
     fun bookmarkJump_movesPager() {
         show(bookmarks = setOf(12))
         tapAt(0.5f)
@@ -181,6 +210,7 @@ class ReaderScreenTest {
                         currentPage = first
                         lastVisiblePage = last
                     },
+                    onPageMeasured = { _, _, _ -> },
                     onSetSpreadMode = {},
                     onSetReadingDirection = {},
                     onToggleBookmark = {},
@@ -193,7 +223,7 @@ class ReaderScreenTest {
     private companion object {
         const val PAGE_COUNT = 21
         val server = Server("s1", "Home", "https://example.com/", AuthMethod.ApiKey("k"))
-        val book =
+        val BOOK =
             BookDetail(
                 id = "b1",
                 serverId = "s1",

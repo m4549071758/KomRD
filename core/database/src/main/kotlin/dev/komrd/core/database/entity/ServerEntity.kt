@@ -1,5 +1,6 @@
 package dev.komrd.core.database.entity
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -14,6 +15,11 @@ data class ServerEntity(
     val secretCiphertext: ByteArray,
     val secretIv: ByteArray,
     val createdAt: Long,
+    /** 現在の利用者のしおりと未送信の進捗を指す。利用者が変わると新しい値になる。 */
+    @ColumnInfo(defaultValue = "")
+    val accountKey: String = "",
+    /** Komga上の利用者ID。接続して確認できるまではnull。 */
+    val userId: String? = null,
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -25,7 +31,9 @@ data class ServerEntity(
             username == other.username &&
             secretCiphertext.contentEquals(other.secretCiphertext) &&
             secretIv.contentEquals(other.secretIv) &&
-            createdAt == other.createdAt
+            createdAt == other.createdAt &&
+            accountKey == other.accountKey &&
+            userId == other.userId
     }
 
     override fun hashCode(): Int {
@@ -37,6 +45,8 @@ data class ServerEntity(
         result = 31 * result + secretCiphertext.contentHashCode()
         result = 31 * result + secretIv.contentHashCode()
         result = 31 * result + createdAt.hashCode()
+        result = 31 * result + accountKey.hashCode()
+        result = 31 * result + (userId?.hashCode() ?: 0)
         return result
     }
 }

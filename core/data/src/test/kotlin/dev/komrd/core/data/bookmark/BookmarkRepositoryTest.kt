@@ -127,6 +127,8 @@ private class FakeBookmarkDao : BookmarkDao {
 
     private fun newBookmarkFlow(): MutableStateFlow<List<BookmarkEntity>> = MutableStateFlow(emptyList())
 
+    override suspend fun currentAccountKey(serverId: String): String? = ""
+
     override suspend fun upsert(entity: BookmarkEntity) {
         flowFor(entity.serverId, entity.bookId).update { existing ->
             val others = existing.filter { it.pageNumber != entity.pageNumber }

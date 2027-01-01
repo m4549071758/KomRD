@@ -10,6 +10,9 @@ import dev.komrd.core.model.BookDetail
 import dev.komrd.core.model.BookPage
 import dev.komrd.core.model.ConnectionResult
 import dev.komrd.core.model.Server
+import dev.komrd.core.prefetch.BackgroundFetchPolicy
+import dev.komrd.core.prefetch.NetworkPolicy
+import dev.komrd.core.prefetch.NoOpNetworkPolicy
 import dev.komrd.core.prefetch.PrefetchContext
 import dev.komrd.core.prefetch.PrefetchContextStore
 import kotlinx.coroutines.flow.Flow
@@ -89,16 +92,26 @@ class FakeServerRepository(
 class FakeReaderRepository(
     private val result: KomgaResult<BookDetail>,
 ) : ReaderRepository {
+    var loads = 0
+        private set
+
     override suspend fun loadBook(
         server: Server,
         bookId: String,
-    ): KomgaResult<BookDetail> = result
+    ): KomgaResult<BookDetail> = result.also { loads++ }
 
     override fun resolveDimensions(
         server: Server,
         book: BookDetail,
         fromIndex: Int,
+        cachedOnly: Boolean,
     ): Flow<List<BookPage>> = emptyFlow()
+}
+
+/** 既定では常に取得してよい。 */
+fun fetchPolicy(network: NetworkPolicy = NoOpNetworkPolicy): BackgroundFetchPolicy {
+    val settings = FakePrefetchSettingsStore()
+    return BackgroundFetchPolicy(settings, network)
 }
 
 class FakePrefetchSettingsStore(

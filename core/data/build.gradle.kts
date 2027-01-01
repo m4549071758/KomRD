@@ -19,6 +19,8 @@ dependencies {
     implementation(libs.coil.core)
     implementation(libs.coil.network.okhttp)
 
+    testImplementation(libs.androidx.room.runtime)
+    testImplementation(libs.robolectric)
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.okhttp.mockwebserver)

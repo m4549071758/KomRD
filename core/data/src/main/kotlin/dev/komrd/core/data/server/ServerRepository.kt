@@ -5,7 +5,9 @@ import dev.komrd.core.common.error.CertificateInfo
 import dev.komrd.core.common.error.KomgaError
 import dev.komrd.core.common.result.KomgaResult
 import dev.komrd.core.database.crypto.SecretCipher
+import dev.komrd.core.database.dao.ServerAccountDao
 import dev.komrd.core.database.dao.ServersDao
+import dev.komrd.core.database.entity.ServerEntity
 import dev.komrd.core.database.mapper.toDomain
 import dev.komrd.core.database.mapper.toEntity
 import dev.komrd.core.model.ConnectionResult
@@ -15,9 +17,15 @@ import dev.komrd.core.network.KomgaClientFactory
 import dev.komrd.core.network.tls.ServerTrustStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.security.cert.X509Certificate
+import java.util.UUID
 
 @Suppress("TooManyFunctions")
 interface ServerRepository {
@@ -57,6 +65,11 @@ interface ServerRepository {
     fun certificateInfoOf(error: KomgaError): CertificateInfo?
 }
 
+/** 利用者を確認できていないサーバについて、Komga上の利用者IDを調べて記録する。 */
+fun interface ServerUserIdentifier {
+    suspend fun identifyUsers()
+}
+
 /**
  * [ServerRepository]の標準実装。
  *
@@ -67,6 +80,7 @@ interface ServerRepository {
 @Suppress("LongParameterList", "TooManyFunctions")
 class ServerRepositoryImpl(
     private val serversDao: ServersDao,
+    private val accountDao: ServerAccountDao,
     private val cipher: SecretCipher,
     private val clientFactory: KomgaClientFactory,
     private val trustStore: ServerTrustStore,
@@ -74,7 +88,11 @@ class ServerRepositoryImpl(
     private val stopPrefetch: suspend (serverId: String) -> Unit = {},
     private val purgeCachedPages: suspend (serverId: String) -> Unit = {},
     private val clock: () -> Long = System::currentTimeMillis,
-) : ServerRepository {
+) : ServerRepository,
+    ServerUserIdentifier {
+    /** 利用者の判定と保存の間に、別の更新を挟まない。 */
+    private val accountLock = Mutex()
+
     // 復号失敗(KeyPermanentlyInvalidatedException等)でFlow全体が終了しないよう、1件の復号失敗は
     override val servers: Flow<List<Server>> =
         serversDao
@@ -95,18 +113,95 @@ class ServerRepositoryImpl(
         serversDao.upsert(server.toEntity(cipher, createdAt = clock()))
     }
 
-    override suspend fun update(server: Server) {
-        val existing =
-            serversDao.findById(server.id)
-                ?: throw NoSuchElementException("Server ${server.id} not found")
-        // 復号できない行は接続先を比べられないため、変わったものとして扱う。
-        val sameAccount = runCatching { existing.toDomain(cipher) }.getOrNull()?.hasSameAccountAs(server) == true
-        if (!sameAccount) stopPrefetch(server.id)
-        serversDao.upsert(server.toEntity(cipher, createdAt = existing.createdAt))
-        clientFactory.invalidate(server.id)
-        invalidateImageLoaders(server.id)
-        // 変更先に同じIDのBookがあると、変更前のページを表示してしまう。しおりと未送信の進捗は残す。
-        if (!sameAccount) purgeCachedPages(server.id)
+    override suspend fun update(server: Server) =
+        accountLock.withLock {
+            val existing =
+                serversDao.findById(server.id)
+                    ?: throw NoSuchElementException("Server ${server.id} not found")
+            // 復号できない行は接続先を比べられないため、変わったものとして扱う。
+            val previous = runCatching { existing.toDomain(cipher) }.getOrNull()
+            val updated = server.toEntity(cipher, createdAt = existing.createdAt)
+            val sameUser =
+                if (previous?.hasSameAccountAs(server) == true) {
+                    serversDao.upsert(updated.copy(accountKey = existing.accountKey, userId = existing.userId))
+                    true
+                } else {
+                    stopPrefetch(server.id)
+                    saveNewLogin(existing, previous, server, updated)
+                }
+            clientFactory.invalidate(server.id)
+            invalidateImageLoaders(server.id)
+            // 変更先に同じIDのBookがあると、変更前のページを表示してしまう。
+            if (!sameUser) purgeCachedPages(server.id)
+        }
+
+    /**
+     * 接続先や認証情報が変わったサーバを保存する。同じ利用者と確認できたらtrue。
+     * 確認できなければ、しおりと未送信の進捗を変更前の利用者のものとして残し、変更後の利用者には見せない。
+     */
+    private suspend fun saveNewLogin(
+        existing: ServerEntity,
+        previous: Server?,
+        server: Server,
+        updated: ServerEntity,
+    ): Boolean {
+        val userId = userIdOf(server)
+        val previousUserId = existing.userId ?: previous?.takeIf { userId != null }?.let { userIdOf(it) }
+        if (userId != null && userId == previousUserId) {
+            serversDao.upsert(updated.copy(accountKey = existing.accountKey, userId = userId))
+            return true
+        }
+        accountDao.switchAccount(
+            server = updated.copy(accountKey = UUID.randomUUID().toString(), userId = userId),
+            previousKey = existing.accountKey,
+            archiveKey =
+                previousUserId?.let(::userArchiveKey)
+                    ?: previous?.let(::loginArchiveKey)
+                    ?: existing.accountKey,
+            restoredKeys = listOfNotNull(loginArchiveKey(server), userId?.let(::userArchiveKey)),
+        )
+        return false
+    }
+
+    /** 接続できない環境で編集しても、保存を長く待たせない。 */
+    private suspend fun userIdOf(server: Server): String? =
+        withContext(Dispatchers.IO) {
+            withTimeoutOrNull(IDENTIFY_TIMEOUT_MS) { connect(server).userIdOrNull() }
+        }
+
+    private fun KomgaResult<ConnectionResult>.userIdOrNull(): String? {
+        val authenticated = (this as? KomgaResult.Success)?.value as? ConnectionResult.Authenticated
+        return authenticated?.userId
+    }
+
+    override suspend fun identifyUsers() {
+        val unidentified = serversDao.observeAll().first().filter { it.userId == null }
+        for (entity in unidentified) {
+            val server = runCatching { entity.toDomain(cipher) }.getOrNull() ?: continue
+            verifyConnection(server)
+        }
+    }
+
+    /** [server]の利用者が分かったら記録し、その利用者のものとして残してあったデータを引き取る。 */
+    private suspend fun recordUser(
+        server: Server,
+        userId: String,
+    ) = accountLock.withLock {
+        val entity = serversDao.findById(server.id) ?: return@withLock
+        val saved = runCatching { entity.toDomain(cipher) }.getOrNull()
+        if (entity.userId == userId || saved?.hasSameAccountAs(server) != true) return@withLock
+        val previousUserId = entity.userId
+        if (previousUserId == null) {
+            serversDao.upsert(entity.copy(userId = userId))
+            accountDao.mergeArchive(server.id, entity.accountKey, userArchiveKey(userId))
+        } else {
+            accountDao.switchAccount(
+                server = entity.copy(accountKey = UUID.randomUUID().toString(), userId = userId),
+                previousKey = entity.accountKey,
+                archiveKey = userArchiveKey(previousUserId),
+                restoredKeys = listOf(userArchiveKey(userId)),
+            )
+        }
     }
 
     override suspend fun delete(id: String) {
@@ -120,6 +215,12 @@ class ServerRepositoryImpl(
     }
 
     override suspend fun verifyConnection(server: Server): KomgaResult<ConnectionResult> {
+        val result = connect(server)
+        result.userIdOrNull()?.let { recordUser(server, it) }
+        return result
+    }
+
+    private suspend fun connect(server: Server): KomgaResult<ConnectionResult> {
         trustStore.load(server.id)
         return clientFactory.clientFor(server).verifyConnection()
     }
@@ -174,5 +275,6 @@ class ServerRepositoryImpl(
 
     private companion object {
         private const val TAG = "ServerRepository"
+        private const val IDENTIFY_TIMEOUT_MS = 5_000L
     }
 }

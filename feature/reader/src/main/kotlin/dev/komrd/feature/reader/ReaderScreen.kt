@@ -74,6 +74,7 @@ fun ReaderScreen(
     onBack: () -> Unit,
     onRetry: () -> Unit,
     onVisiblePagesChanged: (firstIndex: Int, lastIndex: Int) -> Unit,
+    onPageMeasured: PageMeasuredHandler,
     onSetSpreadMode: (SpreadMode) -> Unit,
     onSetReadingDirection: (ReadingDirection) -> Unit,
     onToggleBookmark: () -> Unit,
@@ -108,6 +109,7 @@ fun ReaderScreen(
                         menuVisible = menuVisible,
                         jumpRequests = jumpRequests,
                         onVisiblePagesChanged = onVisiblePagesChanged,
+                        onPageMeasured = onPageMeasured,
                         onMenuToggle = { menuVisible = !menuVisible },
                     )
                 }
@@ -148,6 +150,7 @@ private fun ReaderPager(
     menuVisible: Boolean,
     jumpRequests: Flow<Int>,
     onVisiblePagesChanged: (firstIndex: Int, lastIndex: Int) -> Unit,
+    onPageMeasured: PageMeasuredHandler,
     onMenuToggle: () -> Unit,
 ) {
     when (readingDirection) {
@@ -161,6 +164,7 @@ private fun ReaderPager(
                 menuVisible = menuVisible,
                 jumpRequests = jumpRequests,
                 onVisiblePagesChanged = onVisiblePagesChanged,
+                onPageMeasured = onPageMeasured,
                 onMenuToggle = onMenuToggle,
             )
 
@@ -181,6 +185,7 @@ private fun ReaderPager(
                 imageLoader = imageLoader,
                 jumpRequests = jumpRequests,
                 onVisiblePagesChanged = onVisiblePagesChanged,
+                onPageMeasured = onPageMeasured,
                 onMenuToggle = onMenuToggle,
             )
     }
@@ -197,6 +202,7 @@ private fun HorizontalSpreadPager(
     menuVisible: Boolean,
     jumpRequests: Flow<Int>,
     onVisiblePagesChanged: (firstIndex: Int, lastIndex: Int) -> Unit,
+    onPageMeasured: PageMeasuredHandler,
     onMenuToggle: () -> Unit,
 ) {
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -247,6 +253,7 @@ private fun HorizontalSpreadPager(
                 mediaProfile = book.mediaProfile,
                 imageLoader = imageLoader,
                 onPageTap = onPageTap,
+                onPageMeasured = onPageMeasured,
                 modifier = Modifier.fillMaxSize(),
             )
         }
@@ -281,6 +288,7 @@ private fun SpreadView(
     mediaProfile: BookMediaProfile,
     imageLoader: ImageLoader,
     onPageTap: PageTapHandler,
+    onPageMeasured: PageMeasuredHandler,
     modifier: Modifier = Modifier,
 ) {
     if (spread.isSingle) {
@@ -296,6 +304,7 @@ private fun SpreadView(
                 ),
             imageLoader = imageLoader,
             onTap = onPageTap,
+            onMeasured = onPageMeasured,
             modifier = modifier.fillMaxSize(),
         )
         return
@@ -316,6 +325,7 @@ private fun SpreadView(
                         ),
                     imageLoader = imageLoader,
                     onTap = onPageTap,
+                    onMeasured = onPageMeasured,
                     modifier = Modifier.weight(1f).fillMaxSize(),
                 )
             }
@@ -332,7 +342,8 @@ private fun VerticalReaderPager(
     onVisiblePagesChanged: (firstIndex: Int, lastIndex: Int) -> Unit,
     onMenuToggle: () -> Unit,
 ) {
-    val pagerState = remember(book) { PagerState(currentPage = currentPage) { book.pagesCount } }
+    val pagerState =
+        remember(book.serverId, book.id) { PagerState(currentPage = currentPage) { book.pagesCount } }
     ReportVisiblePages(pagerState, onVisiblePagesChanged) { pagerState.currentPage to pagerState.currentPage }
     LaunchedEffect(pagerState) {
         jumpRequests.collect { pagerState.scrollToPage(it) }
@@ -368,9 +379,11 @@ private fun WebtoonReaderPager(
     imageLoader: ImageLoader,
     jumpRequests: Flow<Int>,
     onVisiblePagesChanged: (firstIndex: Int, lastIndex: Int) -> Unit,
+    onPageMeasured: PageMeasuredHandler,
     onMenuToggle: () -> Unit,
 ) {
-    val listState = remember(book) { LazyListState(firstVisibleItemIndex = currentPage) }
+    // 寸法が後から分かるとbookは変わる。読んでいる位置は本が変わるまで保つ。
+    val listState = remember(book.serverId, book.id) { LazyListState(firstVisibleItemIndex = currentPage) }
     ReportVisiblePages(listState, onVisiblePagesChanged) {
         val first = listState.firstVisibleItemIndex
         // 最終ページが画面より短いと先頭には来ないため、下端まで見えたら最終ページ到達とみなす。
@@ -397,6 +410,7 @@ private fun WebtoonReaderPager(
                         ),
                     imageLoader = imageLoader,
                     onTap = onPageTap,
+                    onMeasured = onPageMeasured,
                     // 読込前に高さが0だと全ページが画面内と判定され、一括で読み込まれる。
                     modifier = Modifier.fillMaxWidth().aspectRatio(page.aspectRatio),
                 )
@@ -430,6 +444,9 @@ private fun pageImageVariant(mediaProfile: BookMediaProfile): String =
         BookMediaProfile.PDF -> "jpeg"
         else -> "full"
     }
+
+/** 表示できた画像の大きさ。縮小して読み込まれるため、縦横比だけが正しい。 */
+internal typealias PageMeasuredHandler = (pageNumber: Int, width: Int, height: Int) -> Unit
 
 /** ページ内のタップ位置。見開きではページごとに座標系が異なるため、レイアウト座標を添えて渡す。 */
 private typealias PageTapHandler = (page: LayoutCoordinates, offset: Offset) -> Unit
@@ -467,6 +484,7 @@ private fun ReaderPage(
     imageLoader: ImageLoader,
     onTap: PageTapHandler,
     modifier: Modifier = Modifier,
+    onMeasured: PageMeasuredHandler? = null,
 ) {
     // zoomableは初回のonClickを保持し続けるため、最新のハンドラはStateから読む。
     val currentOnTap by rememberUpdatedState(onTap)
@@ -482,7 +500,12 @@ private fun ReaderPage(
                 model = image,
                 contentDescription = null,
                 imageLoader = imageLoader,
-                onState = { painterState = it },
+                onState = { state ->
+                    painterState = state
+                    if (state is coil3.compose.AsyncImagePainter.State.Success) {
+                        onMeasured?.invoke(image.pageNumber, state.result.image.width, state.result.image.height)
+                    }
+                },
                 contentScale = ContentScale.Fit,
                 modifier =
                     Modifier

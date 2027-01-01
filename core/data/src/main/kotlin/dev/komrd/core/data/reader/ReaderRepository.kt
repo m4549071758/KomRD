@@ -26,11 +26,13 @@ interface ReaderRepository {
     /**
      * 寸法の無いページを、[fromIndex]に近い先の方から調べ、進むたびに全ページを流す。
      * 画像の取得を伴うため、本を開いた後に裏で使う。欠落が無ければ何も流さない。
+     * [cachedOnly]なら保存済みの画像だけを調べ、通信しない。
      */
     fun resolveDimensions(
         server: Server,
         book: BookDetail,
         fromIndex: Int,
+        cachedOnly: Boolean,
     ): Flow<List<BookPage>>
 }
 
@@ -88,6 +90,7 @@ class ReaderRepositoryImpl(
         server: Server,
         book: BookDetail,
         fromIndex: Int,
+        cachedOnly: Boolean,
     ): Flow<List<BookPage>> =
         flow {
             val client = clientFactory.clientFor(server)
@@ -98,10 +101,14 @@ class ReaderRepositoryImpl(
             for (indices in missing.chunked(DIMENSION_PARALLELISM)) {
                 val resolved =
                     coroutineScope {
-                        indices.map { async { dimensionResolver.resolve(client, book, pages[it]) } }.awaitAll()
+                        indices
+                            .map { async { dimensionResolver.resolve(client, book, pages[it], cachedOnly) } }
+                            .awaitAll()
                     }
-                // 圏外などで1件も調べられなければ、残りも同じ結果になる。
-                if (resolved.all { it.width == null }) return@flow
+                if (resolved.all { it.width == null }) {
+                    // 圏外などで1件も取得できなければ、残りも同じ結果になる。
+                    if (cachedOnly) continue else return@flow
+                }
                 indices.zip(resolved).forEach { (index, page) -> pages[index] = page }
                 emit(pages.toList())
             }

@@ -43,7 +43,7 @@ class EpubProgressQueueDaoTest {
         runTest {
             dao.upsert(entry("s1", "b1", locatorJson = "{\"href\":\"ch1.xhtml\"}", updatedAt = 10L))
 
-            val found = dao.find("s1", "b1")
+            val found = dao.find("s1", "", "b1")
             assertEquals("{\"href\":\"ch1.xhtml\"}", found?.locatorJson)
             assertEquals(10L, found?.updatedAt)
         }
@@ -54,7 +54,7 @@ class EpubProgressQueueDaoTest {
             dao.upsert(entry("s1", "b1", locatorJson = "v1", updatedAt = 10L))
             dao.upsert(entry("s1", "b1", locatorJson = "v2", updatedAt = 20L))
 
-            val found = dao.find("s1", "b1")
+            val found = dao.find("s1", "", "b1")
             assertEquals("v2", found?.locatorJson)
             assertEquals(20L, found?.updatedAt)
         }
@@ -67,10 +67,10 @@ class EpubProgressQueueDaoTest {
             dao.upsert(entry("s1", "b2", locatorJson = "b", updatedAt = 2L))
             dao.upsert(entry("s2", "b1", locatorJson = "c", updatedAt = 3L))
 
-            val s1 = dao.findByServer("s1")
+            val s1 = dao.findByAccount("s1", "")
             assertEquals(2, s1.size)
             assertTrue(s1.all { it.serverId == "s1" })
-            val s2 = dao.findByServer("s2")
+            val s2 = dao.findByAccount("s2", "")
             assertEquals(1, s2.size)
         }
 
@@ -81,14 +81,14 @@ class EpubProgressQueueDaoTest {
             dao.upsert(entry("s1", "b2", locatorJson = "b", updatedAt = 2L))
 
             // 送信中に上書きされた行は消さない。
-            dao.delete("s1", "b1", locatorJson = "old", updatedAt = 1L)
-            dao.delete("s1", "b1", locatorJson = "a", updatedAt = 0L)
-            assertEquals("a", dao.find("s1", "b1")?.locatorJson)
+            dao.delete("s1", "", "b1", locatorJson = "old", updatedAt = 1L)
+            dao.delete("s1", "", "b1", locatorJson = "a", updatedAt = 0L)
+            assertEquals("a", dao.find("s1", "", "b1")?.locatorJson)
 
-            dao.delete("s1", "b1", locatorJson = "a", updatedAt = 1L)
+            dao.delete("s1", "", "b1", locatorJson = "a", updatedAt = 1L)
 
-            assertNull(dao.find("s1", "b1"))
-            assertEquals("b", dao.find("s1", "b2")?.locatorJson)
+            assertNull(dao.find("s1", "", "b1"))
+            assertEquals("b", dao.find("s1", "", "b2")?.locatorJson)
         }
 
     private fun server(id: String) =

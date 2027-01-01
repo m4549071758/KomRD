@@ -55,7 +55,7 @@ class ReadProgressSyncEngineTest {
             val result = engine.sync(server(), "book-1", page = 7, completed = true)
 
             assertTrue(result is KomgaResult.Success)
-            assertNull(dao.find("s1", "book-1"))
+            assertNull(dao.find("s1", "", "book-1"))
             val recorded = ws.takeRequest()
             assertEquals("PATCH", recorded.method)
             assertEquals("/api/v1/books/book-1/read-progress", recorded.target)
@@ -72,7 +72,7 @@ class ReadProgressSyncEngineTest {
             assertTrue(result is KomgaResult.Failure)
             assertTrue((result as KomgaResult.Failure).error is KomgaError.Http)
             // 失敗時はキューへ残留(オフライン/瞬断)。最新ページが集約済みで残る。
-            val entry = dao.find("s1", "book-1")
+            val entry = dao.find("s1", "", "book-1")
             assertEquals(5, entry?.page)
             assertEquals(false, entry?.completed)
         }
@@ -90,7 +90,7 @@ class ReadProgressSyncEngineTest {
             val last = engine.sync(server(), "book-1", page = 7, completed = true)
 
             assertTrue(last is KomgaResult.Success)
-            assertNull(dao.find("s1", "book-1"))
+            assertNull(dao.find("s1", "", "book-1"))
             // 最後のPATCH本体は最新(7, completed=true)
             ws.takeRequest() // 5
             ws.takeRequest() // 6
@@ -111,8 +111,8 @@ class ReadProgressSyncEngineTest {
 
             engine.flushPending(server())
 
-            assertNull(dao.find("s1", "b1"))
-            assertNull(dao.find("s1", "b2"))
+            assertNull(dao.find("s1", "", "b1"))
+            assertNull(dao.find("s1", "", "b2"))
             assertEquals(4, ws.requestCount)
         }
 
@@ -128,8 +128,8 @@ class ReadProgressSyncEngineTest {
 
             engine.flushPending(server())
 
-            assertEquals(3, dao.find("s1", "b1")?.page) // 残留
-            assertNull(dao.find("s1", "b2"))
+            assertEquals(3, dao.find("s1", "", "b1")?.page) // 残留
+            assertNull(dao.find("s1", "", "b2"))
         }
 
     @Test
@@ -179,7 +179,7 @@ class ReadProgressSyncEngineTest {
 
             engine.sync(server(), "b1", page = 5, completed = false)
 
-            assertEquals(9, dao.find("s1", "b1")?.page)
+            assertEquals(9, dao.find("s1", "", "b1")?.page)
         }
 
     private fun MockWebServer.enqueueBook(readDate: String?) {
@@ -194,6 +194,19 @@ class ReadProgressSyncEngineTest {
         )
     }
 
+    @Test
+    fun progressOfAnotherAccount_isNeitherReturnedNorSent() =
+        runTest {
+            dao.upsert(ReadProgressQueueEntity("s1", "b1", 9, completed = false, updatedAt = 1L, accountKey = "alice"))
+            val bob = server().copy(accountKey = "bob")
+
+            assertEquals(null, engine.flushBook(bob, "b1"))
+            engine.flushPending(bob)
+
+            assertEquals(0, ws.requestCount)
+            assertEquals(9, dao.find("s1", "alice", "b1")?.page)
+        }
+
     private fun server() =
         Server(
             id = "s1",
@@ -204,27 +217,35 @@ class ReadProgressSyncEngineTest {
 
     /** キューをインメモリMap(複合PK)で模倣。upsert=同book上書き(集約)。 */
     private class FakeQueueDao : ReadProgressQueueDao {
-        private val map = java.util.concurrent.ConcurrentHashMap<Pair<String, String>, QueueEntry>()
+        private val map = java.util.concurrent.ConcurrentHashMap<Triple<String, String, String>, QueueEntry>()
 
         override suspend fun upsert(entity: QueueEntry) {
-            map[entity.serverId to entity.bookId] = entity
+            map[Triple(entity.serverId, entity.accountKey, entity.bookId)] = entity
         }
 
         override suspend fun find(
             serverId: String,
+            accountKey: String,
             bookId: String,
-        ): QueueEntry? = map[serverId to bookId]
+        ): QueueEntry? = map[Triple(serverId, accountKey, bookId)]
 
-        override suspend fun findByServer(id: String): List<QueueEntry> = map.values.filter { it.serverId == id }
+        override suspend fun findByAccount(
+            serverId: String,
+            accountKey: String,
+        ): List<QueueEntry> = map.values.filter { it.serverId == serverId && it.accountKey == accountKey }
 
         override suspend fun delete(
             serverId: String,
+            accountKey: String,
             bookId: String,
             page: Int,
             completed: Boolean,
             updatedAt: Long,
         ) {
-            map.remove(serverId to bookId, QueueEntry(serverId, bookId, page, completed, updatedAt))
+            map.remove(
+                Triple(serverId, accountKey, bookId),
+                QueueEntry(serverId, bookId, page, completed, updatedAt, accountKey),
+            )
         }
     }
 }

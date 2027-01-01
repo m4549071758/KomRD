@@ -12,11 +12,11 @@ import okio.Source
 import java.io.File
 import java.io.IOException
 
+/** [PrefetchStore]の一意キーと同じ。これ以外を含めると、同じ保存先への取得が重なる。 */
 data class ResourceKey(
     val serverId: String,
     val bookId: String,
     val resourcePath: String,
-    val resourceKind: String,
     val variant: String,
 )
 
@@ -35,22 +35,33 @@ class ResourceCache(
 ) {
     private val locks = KeyedMutex<ResourceKey>()
 
-    /** [open]が返した本文は必ず閉じる。本文の受信中の失敗は通信エラーとして返し、保存の失敗は例外にする。 */
+    /**
+     * [kind]は保存時に記録する種別。
+     * [open]が返した本文は必ず閉じる。本文の受信中の失敗は通信エラーとして返し、保存の失敗は例外にする。
+     */
     suspend fun getOrFetch(
         key: ResourceKey,
+        kind: String,
         open: suspend () -> KomgaResult<Source>,
     ): KomgaResult<CachedResource> =
         withContext(dispatcher) {
-            lookup(key) ?: locks.withLock(key) { lookup(key) ?: download(key, open) }
+            lookup(key) ?: locks.withLock(key) { lookup(key) ?: download(key, kind, open) }
         }
 
+    /** 保存済みのファイル。通信はしない。 */
+    suspend fun find(key: ResourceKey): File? = withContext(dispatcher) { entryOf(key)?.file }
+
     private suspend fun lookup(key: ResourceKey): KomgaResult<CachedResource>? =
-        store
-            .get(key.serverId, key.bookId, key.resourcePath, key.variant)
-            ?.let { KomgaResult.Success(CachedResource(it.file, fromCache = true)) }
+        entryOf(key)?.let { KomgaResult.Success(CachedResource(it.file, fromCache = true)) }
+
+    private suspend fun entryOf(key: ResourceKey): PrefetchEntry? {
+        val (serverId, bookId) = key
+        return store.get(serverId, bookId, key.resourcePath, key.variant)
+    }
 
     private suspend fun download(
         key: ResourceKey,
+        kind: String,
         open: suspend () -> KomgaResult<Source>,
     ): KomgaResult<CachedResource> {
         val source =
@@ -65,7 +76,7 @@ class ResourceCache(
                         serverId = key.serverId,
                         bookId = key.bookId,
                         resourcePath = key.resourcePath,
-                        resourceKind = key.resourceKind,
+                        resourceKind = kind,
                         variant = key.variant,
                         source = body,
                         etag = null,

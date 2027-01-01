@@ -84,6 +84,7 @@ class PrefetchWorkerTest {
                     FakeReaderRepository(KomgaResult.Success(book())),
                     controller,
                     FakePrefetchSettingsStore(),
+                    fetchPolicy(),
                 )
             val worker = TestablePrefetchWorker(context, workerParams, controller, restorer, notifier)
 
@@ -111,6 +112,7 @@ class PrefetchWorkerTest {
                     FakeReaderRepository(KomgaResult.Success(book())),
                     controller,
                     FakePrefetchSettingsStore(),
+                    fetchPolicy(),
                 )
             val worker = TestablePrefetchWorker(context, workerParams, controller, restorer, notifier)
 
@@ -155,6 +157,7 @@ class PrefetchWorkerTest {
                     FakeReaderRepository(KomgaResult.Success(book())),
                     controller,
                     FakePrefetchSettingsStore(),
+                    fetchPolicy(),
                 )
             val worker = TestablePrefetchWorker(context, workerParams, controller, restorer, notifier)
 

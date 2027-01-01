@@ -1,6 +1,7 @@
 package dev.komrd.core.prefetch
 
 import dev.komrd.core.model.BookDetail
+import dev.komrd.core.model.EpubManifest
 import dev.komrd.core.model.NextBook
 import dev.komrd.core.model.Server
 import kotlinx.coroutines.flow.StateFlow
@@ -20,11 +21,20 @@ interface PrefetchController {
     /**
      * [currentPageNumber]は画像系では[dev.komrd.core.model.BookPage.number](1始まり)、
      * EPUBでは章インデックス(0始まり)。[onPageChanged]も同じ。
+     * [epubManifest]は取得済みなら渡す。無ければ、裏での通信が許されてから取得する。
      */
     suspend fun start(
         server: Server,
         currentBook: BookDetail,
         currentPageNumber: Int,
+        nextBooks: List<NextBook>,
+        epubManifest: EpubManifest? = null,
+    )
+
+    /** [bookId]を先読み中なら、その続きの巻を差し替える。 */
+    fun setNextBooks(
+        serverId: String,
+        bookId: String,
         nextBooks: List<NextBook>,
     )
 

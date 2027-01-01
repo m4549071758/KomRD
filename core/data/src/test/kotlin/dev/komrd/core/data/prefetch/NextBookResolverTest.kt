@@ -3,7 +3,6 @@ package dev.komrd.core.data.prefetch
 import dev.komrd.core.common.error.KomgaError
 import dev.komrd.core.common.result.KomgaResult
 import dev.komrd.core.model.AuthMethod
-import dev.komrd.core.model.ReadingContext
 import dev.komrd.core.model.Server
 import dev.komrd.core.network.KomgaClientFactory
 import dev.komrd.core.network.tls.InMemoryServerTrustStore
@@ -36,7 +35,7 @@ class NextBookResolverTest {
         runTest {
             server.enqueueJson(bookJson("book-2", pagesCount = 5))
 
-            val result = resolver().resolve(server(), "book-1", ReadingContext.Series("series-1"), count = 1)
+            val result = resolver().resolve(server(), "book-1", readListId = null, count = 1)
 
             assertTrue(result is KomgaResult.Success)
             val next = (result as KomgaResult.Success).value.singleOrNull()
@@ -48,12 +47,11 @@ class NextBookResolverTest {
     @Test
     fun resolve_multipleBooks_returnsFollowingBooksInOrder_upToAvailable() =
         runTest {
-            val context = ReadingContext.Series("series-1")
             listOf("book-2", "book-3", "book-4").forEach { server.enqueueJson(bookJson(it, pagesCount = 9)) }
             server.enqueueNotFound()
 
-            val two = resolver().resolve(server(), "book-1", context, count = 2) as KomgaResult.Success
-            val rest = resolver().resolve(server(), "book-3", context, count = 3) as KomgaResult.Success
+            val two = resolver().resolve(server(), "book-1", readListId = null, count = 2) as KomgaResult.Success
+            val rest = resolver().resolve(server(), "book-3", readListId = null, count = 3) as KomgaResult.Success
 
             assertEquals(listOf("book-2", "book-3"), two.value.map { it.bookId })
             assertEquals(listOf("book-4"), rest.value.map { it.bookId })
@@ -64,7 +62,7 @@ class NextBookResolverTest {
         runTest {
             server.enqueueNotFound()
 
-            val result = resolver().resolve(server(), "book-2", ReadingContext.Series("series-1"), count = 1)
+            val result = resolver().resolve(server(), "book-2", readListId = null, count = 1)
 
             assertTrue(result is KomgaResult.Success)
             assertTrue((result as KomgaResult.Success).value.isEmpty())
@@ -75,7 +73,7 @@ class NextBookResolverTest {
         runTest {
             server.enqueueNotFound()
 
-            val result = resolver().resolve(server(), "book-9", ReadingContext.Series("series-1"), count = 1)
+            val result = resolver().resolve(server(), "book-9", readListId = null, count = 1)
 
             assertTrue(result is KomgaResult.Success)
             assertTrue((result as KomgaResult.Success).value.isEmpty())
@@ -87,7 +85,7 @@ class NextBookResolverTest {
             server.enqueueJson(bookJson("book-2", pagesCount = null))
             server.enqueueJson("""{"id":"book-2","name":"Book Two","media":{"pagesCount":4}}""")
 
-            val result = resolver().resolve(server(), "book-1", ReadingContext.Series("series-1"), count = 1)
+            val result = resolver().resolve(server(), "book-1", readListId = null, count = 1)
 
             assertTrue(result is KomgaResult.Success)
             val next = (result as KomgaResult.Success).value.singleOrNull()
@@ -102,7 +100,7 @@ class NextBookResolverTest {
         runTest {
             server.enqueueJson(bookJson("book-b", pagesCount = 6))
 
-            val result = resolver().resolve(server(), "book-a", ReadingContext.ReadList("rl-1"), count = 1)
+            val result = resolver().resolve(server(), "book-a", readListId = "rl-1", count = 1)
 
             assertTrue(result is KomgaResult.Success)
             val next = (result as KomgaResult.Success).value.singleOrNull()
@@ -116,7 +114,7 @@ class NextBookResolverTest {
         runTest {
             server.enqueueNotFound()
 
-            val result = resolver().resolve(server(), "book-a", ReadingContext.ReadList("rl-1"), count = 1)
+            val result = resolver().resolve(server(), "book-a", readListId = "rl-1", count = 1)
 
             assertTrue(result is KomgaResult.Success)
             assertTrue((result as KomgaResult.Success).value.isEmpty())
@@ -127,7 +125,7 @@ class NextBookResolverTest {
         runTest {
             server.enqueue(MockResponse.Builder().code(401).build())
 
-            val result = resolver().resolve(server(), "book-1", ReadingContext.Series("series-1"), count = 1)
+            val result = resolver().resolve(server(), "book-1", readListId = null, count = 1)
 
             assertTrue(result is KomgaResult.Failure)
             assertTrue((result as KomgaResult.Failure).error is KomgaError.Unauthorized)

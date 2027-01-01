@@ -78,13 +78,16 @@ class GetServerLibraryGroupsUseCase
                     return@coroutineScope (previous ?: ServerLibraries(server, libraries = emptyList()))
                         .copy(error = libraries.error, loading = false)
                 }
-                val collections = async { collectionRepository.collections(server) }
-                val readLists = async { readListRepository.readLists(server) }
+                val collectionsRequest = async { collectionRepository.collections(server) }
+                val readListsRequest = async { readListRepository.readLists(server) }
+                val collections = collectionsRequest.await()
+                val readLists = readListsRequest.await()
                 ServerLibraries(
                     server = server,
                     libraries = libraries.valueOr(emptyList()),
-                    collections = collections.await().valueOr(previous?.collections.orEmpty()),
-                    readLists = readLists.await().valueOr(previous?.readLists.orEmpty()),
+                    collections = collections.valueOr(previous?.collections.orEmpty()),
+                    readLists = readLists.valueOr(previous?.readLists.orEmpty()),
+                    incomplete = collections is KomgaResult.Failure || readLists is KomgaResult.Failure,
                 ).also { lastLoaded[server.id] = it }
             }
 

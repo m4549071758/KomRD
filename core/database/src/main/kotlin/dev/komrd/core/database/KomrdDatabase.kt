@@ -8,6 +8,7 @@ import dev.komrd.core.database.dao.BookmarkDao
 import dev.komrd.core.database.dao.EpubProgressQueueDao
 import dev.komrd.core.database.dao.PrefetchIndexDao
 import dev.komrd.core.database.dao.ReadProgressQueueDao
+import dev.komrd.core.database.dao.ServerAccountDao
 import dev.komrd.core.database.dao.ServerTrustDao
 import dev.komrd.core.database.dao.ServersDao
 import dev.komrd.core.database.entity.BookmarkEntity
@@ -26,11 +27,13 @@ import dev.komrd.core.database.entity.ServerTrustEntity
         EpubProgressQueueEntity::class,
         BookmarkEntity::class,
     ],
-    version = 9,
+    version = 10,
     exportSchema = true,
 )
 abstract class KomrdDatabase : RoomDatabase() {
     abstract fun serversDao(): ServersDao
+
+    abstract fun serverAccountDao(): ServerAccountDao
 
     abstract fun serverTrustDao(): ServerTrustDao
 
@@ -200,5 +203,55 @@ val MIGRATION_8_9: Migration =
                 )
                 """.trimIndent(),
             )
+        }
+    }
+
+/** しおりと未送信の進捗を利用者ごとに分ける。既存の行は、移行時点の利用者のものとして引き継ぐ。 */
+val MIGRATION_9_10: Migration =
+    object : Migration(9, 10) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `servers` ADD COLUMN `accountKey` TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE `servers` ADD COLUMN `userId` TEXT")
+            db.addAccountKey(
+                table = "read_progress_queue",
+                columns =
+                    "`serverId` TEXT NOT NULL, `bookId` TEXT NOT NULL, `page` INTEGER NOT NULL, " +
+                        "`completed` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `accountKey` TEXT NOT NULL",
+                primaryKey = "`serverId`, `accountKey`, `bookId`",
+                copied = "serverId, bookId, page, completed, updatedAt",
+            )
+            db.addAccountKey(
+                table = "epub_progress_queue",
+                columns =
+                    "`serverId` TEXT NOT NULL, `bookId` TEXT NOT NULL, `locatorJson` TEXT NOT NULL, " +
+                        "`updatedAt` INTEGER NOT NULL, `accountKey` TEXT NOT NULL, " +
+                        "`serverPositionUnknown` INTEGER NOT NULL DEFAULT 0",
+                primaryKey = "`serverId`, `accountKey`, `bookId`",
+                copied = "serverId, bookId, locatorJson, updatedAt",
+            )
+            db.addAccountKey(
+                table = "bookmarks",
+                columns =
+                    "`serverId` TEXT NOT NULL, `bookId` TEXT NOT NULL, `pageNumber` INTEGER NOT NULL, " +
+                        "`note` TEXT, `createdAt` INTEGER NOT NULL, `accountKey` TEXT NOT NULL",
+                primaryKey = "`serverId`, `accountKey`, `bookId`, `pageNumber`",
+                copied = "serverId, bookId, pageNumber, note, createdAt",
+            )
+        }
+
+        /** SQLiteは主キーを変更できないため、作り直して移し替える。 */
+        private fun SupportSQLiteDatabase.addAccountKey(
+            table: String,
+            columns: String,
+            primaryKey: String,
+            copied: String,
+        ) {
+            execSQL(
+                "CREATE TABLE `${table}_new` ($columns, PRIMARY KEY($primaryKey), " +
+                    "FOREIGN KEY(`serverId`) REFERENCES `servers`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE)",
+            )
+            execSQL("INSERT INTO `${table}_new` ($copied, accountKey) SELECT $copied, '' FROM `$table`")
+            execSQL("DROP TABLE `$table`")
+            execSQL("ALTER TABLE `${table}_new` RENAME TO `$table`")
         }
     }

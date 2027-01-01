@@ -33,6 +33,7 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 @HiltViewModel
+@Suppress("TooManyFunctions") // 画面の操作ごとの公開関数と、その補助。
 class LibraryViewModel
     @Inject
     constructor(
@@ -102,15 +103,26 @@ class LibraryViewModel
                     ?: groups.firstOrNull { it.server.id == mutableState.value.selectedServer?.id }
                     ?: groups.firstOrNull { it.server.id == activeId }
                     ?: groups.first()
+            val library =
+                group.libraries.firstOrNull { it.id == target.libraryId }
+                    ?: group.libraries.firstOrNull().takeUnless { mayAppearLater(target, group) }
             when {
-                group.libraries.isNotEmpty() -> {
-                    val library = group.libraries.firstOrNull { it.id == target.libraryId } ?: group.libraries.first()
+                library != null -> {
                     requested = LibraryKey(group.server.id, library.id)
                     applySelection(group.server, library)
                 }
                 group.loading -> mutableState.update { it.copy(loading = true) }
                 else -> showWithoutLibrary(group)
             }
+        }
+
+        /** 前回の内容しか手元に無いうちは、指定されたライブラリが無くても、無いとは決められない。 */
+        private fun mayAppearLater(
+            target: LibraryKey,
+            group: ServerLibraries,
+        ): Boolean {
+            val isTargetServer = target.libraryId != null && target.serverId == group.server.id
+            return isTargetServer && (group.loading || group.error != null)
         }
 
         private fun showWithoutLibrary(group: ServerLibraries) {
@@ -182,7 +194,7 @@ class LibraryViewModel
 
         /** 前面に戻ったとき、取得できていないサーバがあれば取り直す。 */
         fun onResume() {
-            if (mutableState.value.serverGroups.any { it.error != null }) refreshes.tryEmit(Unit)
+            if (mutableState.value.serverGroups.any { it.needsRefresh }) refreshes.tryEmit(Unit)
         }
 
         fun imageLoaderFor(server: Server): ImageLoader = imageLoaders.forServer(server)

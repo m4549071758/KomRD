@@ -51,6 +51,7 @@ class PrefetchJobServiceTest {
                 ),
                 controller,
                 FakePrefetchSettingsStore(),
+                fetchPolicy(),
             )
         service = Robolectric.buildService(TestablePrefetchJobService::class.java).get()
         service.controllerOverride = controller

@@ -6,6 +6,7 @@ import dev.komrd.core.common.error.KomgaError
 import dev.komrd.core.common.result.KomgaResult
 import dev.komrd.core.database.crypto.EncryptedSecret
 import dev.komrd.core.database.crypto.SecretCipher
+import dev.komrd.core.database.dao.ServerAccountDao
 import dev.komrd.core.database.dao.ServersDao
 import dev.komrd.core.database.entity.ServerEntity
 import dev.komrd.core.model.AuthMethod
@@ -31,6 +32,7 @@ import java.time.Instant
 
 class ServerRepositoryTest {
     private lateinit var serversDao: FakeServersDao
+    private lateinit var accountDao: RecordingAccountDao
     private lateinit var cipher: IdentityCipher
     private lateinit var trustStore: InMemoryServerTrustStore
     private lateinit var factory: KomgaClientFactory
@@ -39,6 +41,7 @@ class ServerRepositoryTest {
     @Before
     fun setup() {
         serversDao = FakeServersDao()
+        accountDao = RecordingAccountDao(serversDao)
         cipher = IdentityCipher()
         trustStore = InMemoryServerTrustStore()
         factory = KomgaClientFactory(trustStore = trustStore)
@@ -58,6 +61,7 @@ class ServerRepositoryTest {
     private fun repo() =
         ServerRepositoryImpl(
             serversDao = serversDao,
+            accountDao = accountDao,
             cipher = cipher,
             clientFactory = factory,
             trustStore = trustStore,
@@ -134,6 +138,66 @@ class ServerRepositoryTest {
             repository.update(original.copy(baseUrl = "https://b.example"))
             assertEquals(listOf("s1", "s1"), purgedServers)
         }
+
+    @Test
+    fun update_newCredentialsOfSameUser_keepAccountData_butOtherUserIsSeparated() =
+        runTest {
+            answerUserByApiKey(mapOf("key-1" to "alice", "key-2" to "alice", "key-3" to "bob"))
+            val repository = repo()
+            val alice = sampleServer().copy(auth = AuthMethod.ApiKey("key-1"))
+            repository.add(alice)
+            val accountKey = repository.byId("s1")?.accountKey
+
+            repository.update(alice.copy(auth = AuthMethod.ApiKey("key-2")))
+            assertEquals("APIキーの再発行では引き継ぐ", accountKey, repository.byId("s1")?.accountKey)
+            assertTrue(accountDao.switches.isEmpty())
+            assertTrue(purgedServers.isEmpty())
+
+            repository.update(alice.copy(auth = AuthMethod.ApiKey("key-3")))
+            assertTrue(accountKey != repository.byId("s1")?.accountKey)
+            assertEquals("user:alice", accountDao.switches.single().archiveKey)
+
+            repository.update(alice)
+            assertTrue("user:alice" in accountDao.switches.last().restoredKeys)
+        }
+
+    @Test
+    fun update_userCannotBeConfirmed_isSeparated_andRestoredByReturningToSameLogin() =
+        runTest {
+            val repository = repo()
+            val original = sampleServer("http://127.0.0.1:1").copy(auth = AuthMethod.Basic("alice", "p"))
+            repository.add(original)
+
+            repository.update(original.copy(auth = AuthMethod.Basic("bob", "p")))
+            repository.update(original.copy(auth = AuthMethod.Basic("alice", "changed")))
+
+            val (toBob, toAlice) = accountDao.switches
+            assertTrue(toBob.archiveKey in toAlice.restoredKeys)
+            assertEquals("残すキーに認証情報をそのまま含めない", false, "alice" in toBob.archiveKey)
+        }
+
+    @Test
+    fun identifyUsers_recordsUser_andTakesOverArchivedData() =
+        runTest {
+            answerUserByApiKey(mapOf("key" to "alice"))
+            val repository = repo()
+            repository.add(sampleServer())
+
+            repository.identifyUsers()
+            repository.identifyUsers()
+
+            assertEquals("alice", serversDao.findById("s1")?.userId)
+            assertEquals(listOf("user:alice"), accountDao.merges)
+            assertEquals("確認済みなら問い合わせない", 1, server.requestCount)
+        }
+
+    private fun answerUserByApiKey(users: Map<String, String>) {
+        server.dispatcher =
+            object : mockwebserver3.Dispatcher() {
+                override fun dispatch(request: mockwebserver3.RecordedRequest): MockResponse =
+                    jsonResponse("""{"id":"${users[request.headers["X-API-Key"]]}"}""", 200)
+            }
+    }
 
     @Test
     fun unpinCertificate_removesPin_andRebuildsClients() =
@@ -226,6 +290,7 @@ class ServerRepositoryTest {
                 cipher = cipher,
                 clientFactory = factory,
                 serversDao = serversDao,
+                accountDao = accountDao,
                 trustStore = trustStore,
             ).certificateInfoOf(error),
         )
@@ -290,4 +355,54 @@ private class FakeServersDao : ServersDao {
         rows[id]?.let { rows[id] = it.copy(createdAt = createdAt) }
         flow.update { rows.values.sortedBy { it.createdAt }.toList() }
     }
+}
+
+private class RecordingAccountDao(
+    private val serversDao: FakeServersDao,
+) : ServerAccountDao() {
+    data class Switch(
+        val archiveKey: String,
+        val restoredKeys: List<String>,
+    )
+
+    val switches = mutableListOf<Switch>()
+    val merges = mutableListOf<String>()
+
+    override suspend fun switchAccount(
+        server: ServerEntity,
+        previousKey: String,
+        archiveKey: String,
+        restoredKeys: List<String>,
+    ) {
+        switches += Switch(archiveKey, restoredKeys)
+        serversDao.upsert(server)
+    }
+
+    override suspend fun mergeArchive(
+        serverId: String,
+        accountKey: String,
+        archiveKey: String,
+    ) {
+        merges += archiveKey
+    }
+
+    override suspend fun upsert(server: ServerEntity) = error("unused")
+
+    override suspend fun moveReadProgress(
+        serverId: String,
+        from: String,
+        to: String,
+    ) = error("unused")
+
+    override suspend fun moveEpubProgress(
+        serverId: String,
+        from: String,
+        to: String,
+    ) = error("unused")
+
+    override suspend fun moveBookmarks(
+        serverId: String,
+        from: String,
+        to: String,
+    ) = error("unused")
 }

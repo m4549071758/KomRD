@@ -5,7 +5,7 @@ import androidx.room.ForeignKey
 
 @Entity(
     tableName = "bookmarks",
-    primaryKeys = ["serverId", "bookId", "pageNumber"],
+    primaryKeys = ["serverId", "accountKey", "bookId", "pageNumber"],
     foreignKeys = [
         ForeignKey(
             entity = ServerEntity::class,
@@ -21,4 +21,6 @@ data class BookmarkEntity(
     val pageNumber: Int,
     val note: String?,
     val createdAt: Long,
+    /** [ServerEntity.accountKey]。 */
+    val accountKey: String = "",
 )

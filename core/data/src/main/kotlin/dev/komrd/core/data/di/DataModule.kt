@@ -38,10 +38,12 @@ import dev.komrd.core.data.server.ServerRepository
 import dev.komrd.core.data.server.ServerRepositoryImpl
 import dev.komrd.core.data.server.ServerSettingsRepository
 import dev.komrd.core.data.server.ServerSettingsRepositoryImpl
+import dev.komrd.core.data.server.ServerUserIdentifier
 import dev.komrd.core.data.server.UserRepository
 import dev.komrd.core.data.server.UserRepositoryImpl
 import dev.komrd.core.database.crypto.SecretCipher
 import dev.komrd.core.database.dao.BookmarkDao
+import dev.komrd.core.database.dao.ServerAccountDao
 import dev.komrd.core.database.dao.ServersDao
 import dev.komrd.core.datastore.ActiveServerStore
 import dev.komrd.core.datastore.DataStoreActiveServerStore
@@ -70,6 +72,7 @@ object DataModule {
     @Suppress("LongParameterList") // DI提供関数のため閾値超は許容（DIコンテナが呼ぶのみ）
     fun provideServerRepository(
         serversDao: ServersDao,
+        accountDao: ServerAccountDao,
         cipher: SecretCipher,
         clientFactory: KomgaClientFactory,
         trustStore: ServerTrustStore,
@@ -77,9 +80,10 @@ object DataModule {
         prefetchStore: PrefetchStore,
         thumbnailStore: ThumbnailStore,
         prefetchStopper: ServerPrefetchStopper,
-    ): ServerRepository =
+    ): ServerRepositoryImpl =
         ServerRepositoryImpl(
             serversDao = serversDao,
+            accountDao = accountDao,
             cipher = cipher,
             clientFactory = clientFactory,
             trustStore = trustStore,
@@ -90,6 +94,12 @@ object DataModule {
                 thumbnailStore.deleteByServer(serverId)
             },
         )
+
+    @Provides
+    fun bindServerRepository(impl: ServerRepositoryImpl): ServerRepository = impl
+
+    @Provides
+    fun bindServerUserIdentifier(impl: ServerRepositoryImpl): ServerUserIdentifier = impl
 
     @Provides
     @Singleton

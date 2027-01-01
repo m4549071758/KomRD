@@ -61,6 +61,7 @@ class ReadProgressSyncEngineImpl
                     page = page,
                     completed = completed,
                     updatedAt = clock(),
+                    accountKey = server.accountKey,
                 ),
             )
             return guard.withBook(server.id, bookId) { push(server, bookId, mayBeStale = false) }
@@ -71,13 +72,13 @@ class ReadProgressSyncEngineImpl
             bookId: String,
         ): PendingPage? {
             guard.withBook(server.id, bookId) { push(server, bookId, mayBeStale = true) }
-            return queueDao.find(server.id, bookId)?.let { PendingPage(it.page, it.completed) }
+            return queueDao.find(server.id, server.accountKey, bookId)?.let { PendingPage(it.page, it.completed) }
         }
 
         override suspend fun flushPending(server: Server) =
             guard.flushAll(
                 serverId = server.id,
-                bookIds = { queueDao.findByServer(server.id).map { it.bookId } },
+                bookIds = { queueDao.findByAccount(server.id, server.accountKey).map { it.bookId } },
                 push = { bookId -> guard.withBook(server.id, bookId) { push(server, bookId, mayBeStale = true) } },
             )
 
@@ -91,7 +92,7 @@ class ReadProgressSyncEngineImpl
             bookId: String,
             mayBeStale: Boolean,
         ): KomgaResult<Unit> {
-            val entry = queueDao.find(server.id, bookId) ?: return KomgaResult.Success(Unit)
+            val entry = queueDao.find(server.id, server.accountKey, bookId) ?: return KomgaResult.Success(Unit)
             trustStore.load(server.id)
             val client = clientFactory.clientFor(server)
             val superseded =
@@ -129,7 +130,7 @@ class ReadProgressSyncEngineImpl
 
         /** 送信中に上書きされた新しい進捗は残す。 */
         private suspend fun ReadProgressQueueDao.deleteSent(entry: ReadProgressQueueEntity) =
-            with(entry) { delete(serverId, bookId, page, completed, updatedAt) }
+            with(entry) { delete(serverId, accountKey, bookId, page, completed, updatedAt) }
 
         private fun String.toEpochMillisOrNull(): Long? =
             try {

@@ -5,7 +5,7 @@ import androidx.room.ForeignKey
 
 @Entity(
     tableName = "read_progress_queue",
-    primaryKeys = ["serverId", "bookId"],
+    primaryKeys = ["serverId", "accountKey", "bookId"],
     foreignKeys = [
         ForeignKey(
             entity = ServerEntity::class,
@@ -21,4 +21,6 @@ data class ReadProgressQueueEntity(
     val page: Int,
     val completed: Boolean,
     val updatedAt: Long,
+    /** [ServerEntity.accountKey]。 */
+    val accountKey: String = "",
 )

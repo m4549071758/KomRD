@@ -2,7 +2,6 @@ package dev.komrd.core.data.prefetch
 
 import dev.komrd.core.common.result.KomgaResult
 import dev.komrd.core.model.NextBook
-import dev.komrd.core.model.ReadingContext
 import dev.komrd.core.model.Server
 import dev.komrd.core.model.toBookMediaProfile
 import dev.komrd.core.network.KomgaClient
@@ -11,11 +10,11 @@ import dev.komrd.core.network.dto.BookDto
 import dev.komrd.core.network.tls.ServerTrustStore
 
 interface NextBookResolver {
-    /** 現在のBookに続く最大[count]冊を読む順に返す。続きが無ければ空。 */
+    /** 現在のBookに続く最大[count]冊を読む順に返す。[readListId]が無ければシリーズの順。続きが無ければ空。 */
     suspend fun resolve(
         server: Server,
         currentBookId: String,
-        context: ReadingContext,
+        readListId: String?,
         count: Int,
     ): KomgaResult<List<NextBook>>
 }
@@ -28,12 +27,11 @@ class NextBookResolverImpl(
     override suspend fun resolve(
         server: Server,
         currentBookId: String,
-        context: ReadingContext,
+        readListId: String?,
         count: Int,
     ): KomgaResult<List<NextBook>> {
         trustStore.load(server.id)
         val client = clientFactory.clientFor(server)
-        val readListId = (context as? ReadingContext.ReadList)?.id
         val nextBooks = mutableListOf<NextBook>()
         var bookId = currentBookId
         repeat(count) {

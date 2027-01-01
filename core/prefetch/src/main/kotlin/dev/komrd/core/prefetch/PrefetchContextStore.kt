@@ -17,6 +17,8 @@ data class PrefetchContext(
     val bookId: String,
     val currentPage: Int,
     val nextBooks: List<NextBook>,
+    /** 読んでいた利用者。[dev.komrd.core.model.Server.accountKey]。 */
+    val accountKey: String = "",
 )
 
 /**
@@ -45,6 +47,7 @@ class DataStorePrefetchContextStore(
                 bookId = bookId,
                 currentPage = prefs[KEY_CURRENT_PAGE] ?: 0,
                 nextBooks = decodeNextBooks(prefs[KEY_NEXT_BOOKS].orEmpty()),
+                accountKey = prefs[KEY_ACCOUNT].orEmpty(),
             )
         }
 
@@ -54,6 +57,7 @@ class DataStorePrefetchContextStore(
             prefs[KEY_BOOK_ID] = ctx.bookId
             prefs[KEY_CURRENT_PAGE] = ctx.currentPage
             prefs[KEY_NEXT_BOOKS] = encodeNextBooks(ctx.nextBooks)
+            prefs[KEY_ACCOUNT] = ctx.accountKey
         }
     }
 
@@ -66,6 +70,7 @@ class DataStorePrefetchContextStore(
         private val KEY_BOOK_ID = stringPreferencesKey("book_id")
         private val KEY_CURRENT_PAGE = intPreferencesKey("current_page")
         private val KEY_NEXT_BOOKS = stringPreferencesKey("next_books")
+        private val KEY_ACCOUNT = stringPreferencesKey("account_key")
 
         /** 1行1冊の`pagesCount:mediaProfile:bookId`。 */
         private fun encodeNextBooks(books: List<NextBook>): String {

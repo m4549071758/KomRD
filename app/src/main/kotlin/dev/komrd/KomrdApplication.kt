@@ -4,6 +4,7 @@ import android.app.Application
 import android.util.Log
 import androidx.work.Configuration
 import dagger.hilt.android.HiltAndroidApp
+import dev.komrd.core.data.server.ServerUserIdentifier
 import dev.komrd.core.data.startup.TrustCacheWarmer
 import dev.komrd.core.prefetch.CacheMaintainer
 import dev.komrd.core.prefetch.background.PrefetchBackgroundCoordinator
@@ -34,6 +35,9 @@ class KomrdApplication :
     @Inject
     lateinit var cacheMaintainer: CacheMaintainer
 
+    @Inject
+    lateinit var serverUserIdentifier: ServerUserIdentifier
+
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
@@ -41,6 +45,7 @@ class KomrdApplication :
         appScope.launch {
             runCatching { trustCacheWarmer.warm() }
                 .onFailure { Log.w(TAG, "TLS trust cache warming failed.", it) }
+            serverUserIdentifier.identifyUsers()
         }
         // アプリが背面へ回るときに先読みが動いていれば、継続用のジョブを予約する。
         registerActivityLifecycleCallbacks(prefetchBackgroundCoordinator)

@@ -36,6 +36,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okio.Source
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.pow
 
 @Suppress("TooManyFunctions", "LongParameterList") // ワーカー制御+EPUB分岐の責務集約。分割は可読性を搕くため見送り。
@@ -58,8 +59,10 @@ class PrefetchControllerImpl(
     private class Session(
         val server: Server,
         val book: BookDetail,
-        val nextBooks: List<NextBook>,
+        @Volatile var nextBooks: List<NextBook>,
         @Volatile var pageNumber: Int,
+        // 画像系はnull。manifest取得失敗時もnullでEPUB prefetchをスキップ(表示は継続)。
+        @Volatile var epubManifest: EpubManifest?,
     ) {
         val isEpub: Boolean get() = book.mediaProfile.isEpub
         val jobs = mutableListOf<Job>()
@@ -68,8 +71,11 @@ class PrefetchControllerImpl(
         /** 回線の判定が出るまでは取得を始めない。 */
         val networkAllowed = MutableStateFlow(false)
 
-        // 画像系はnull。manifest取得失敗時もnullでEPUB prefetchをスキップ(表示は継続)。
-        @Volatile var epubManifest: EpubManifest? = null
+        /** 続きの巻のうちEPUBのもの。取得できた巻から対象に加わる。 */
+        val nextManifests = ConcurrentHashMap<String, EpubManifest>()
+
+        /** 計画し直すたびに進む。後から始まった計算を、古い計算の結果で上書きしない。 */
+        var planVersion = 0
 
         /** nullなら、次の位置変更で計画し直す。 */
         var queue: PrefetchQueue? = null
@@ -101,6 +107,7 @@ class PrefetchControllerImpl(
         currentBook: BookDetail,
         currentPageNumber: Int,
         nextBooks: List<NextBook>,
+        epubManifest: EpubManifest?,
     ) {
         if (!enabledFlow.first()) {
             stop()
@@ -108,7 +115,7 @@ class PrefetchControllerImpl(
         }
         // 並列数は設定Flowから最新を取得し、セッション開始時に設定変更を反映する。
         val parallelism = parallelismFlow.first().coerceAtLeast(1)
-        val started = Session(server, currentBook, nextBooks, currentPageNumber)
+        val started = Session(server, currentBook, nextBooks, currentPageNumber, epubManifest)
         val preparing =
             synchronized(lock) {
                 stop()
@@ -116,6 +123,7 @@ class PrefetchControllerImpl(
                 started.jobs += scope.launch { followNetwork(started) }
                 started.jobs += scope.launch { stopWhenDisabled(started) }
                 repeat(parallelism) { started.jobs += scope.launch { workerLoop(started) } }
+                started.jobs += scope.launch { loadNextManifests(started) }
                 // 呼出元の画面が先に閉じても、準備は最後まで進める。
                 scope.launch { prepare(started) }.also { started.jobs += it }
             }
@@ -123,16 +131,54 @@ class PrefetchControllerImpl(
     }
 
     private suspend fun prepare(session: Session) {
-        // EPUB媒体はmanifest取得が必要(追加ネットワーク)。失敗時は非致命(prefetch無しで表示続行)。
-        if (session.isEpub && epubRepository != null) {
-            val manifest = withContext(dispatcher) { epubRepository.loadManifest(session.server, session.book.id) }
-            if (manifest is KomgaResult.Success) session.epubManifest = manifest.value
+        // 失敗しても表示には影響しない。先読みだけを諦める。
+        if (session.isEpub && session.epubManifest == null) {
+            session.epubManifest = loadManifest(session, session.book.id)
         }
         // 期限切れを消し終えてから計画しないと、消えたページが取得対象から漏れる。
         withContext(dispatcher) {
             logStorageFailure("evict expired pages") { evictor.evict(windowOf(session), expireOld = true) }
         }
         replan(session)
+    }
+
+    /** 裏での通信が許される回線になってから取得する。 */
+    private suspend fun loadManifest(
+        session: Session,
+        bookId: String,
+    ): EpubManifest? {
+        if (epubRepository == null) return null
+        session.networkAllowed.first { it }
+        val result = withContext(dispatcher) { epubRepository.loadManifest(session.server, bookId) }
+        return (result as? KomgaResult.Success)?.value
+    }
+
+    private suspend fun loadNextManifests(session: Session) {
+        val missing =
+            session.nextBooks.filter { it.mediaProfile.isEpub && !session.nextManifests.containsKey(it.bookId) }
+        for (next in missing) {
+            loadManifest(session, next.bookId)?.let { manifest ->
+                session.nextManifests[next.bookId] = manifest
+                replan(session)
+            }
+        }
+    }
+
+    override fun setNextBooks(
+        serverId: String,
+        bookId: String,
+        nextBooks: List<NextBook>,
+    ) {
+        synchronized(lock) {
+            val current = session?.takeIf { it.server.id == serverId && it.book.id == bookId }
+            if (current == null || current.nextBooks == nextBooks) return
+            current.nextBooks = nextBooks
+            current.jobs +=
+                scope.launch {
+                    replan(current)
+                    loadNextManifests(current)
+                }
+        }
     }
 
     private suspend fun followNetwork(session: Session) {
@@ -234,37 +280,58 @@ class PrefetchControllerImpl(
 
     /** 現在位置から先の対象を計画し直す。保存済みと取得中のものは取得しない。 */
     private suspend fun replan(session: Session) {
-        val page = session.pageNumber
-        val queue =
-            withContext(dispatcher) {
-                val targets = planWindow(session, page) ?: return@withContext null
-                val cached =
-                    targets
-                        .mapTo(mutableSetOf()) { it.bookId }
-                        .flatMap { store.listByBook(session.server.id, it) }
-                        .mapTo(HashSet()) { Triple(it.bookId, it.resourcePath, it.variant) }
-                PrefetchQueue(targets) { target ->
-                    Triple(target.bookId, target.resourcePath, target.variant) in cached
-                }
-            } ?: return
-        synchronized(lock) {
-            // 計算中にBookやページが変わっていれば、後発のreplanに任せる。
-            if (this.session !== session || session.pageNumber != page) return
-            session.queue = queue
-            session.total = session.remaining()
-            session.workAdded.update { it + 1 }
-            publishState(session)
+        val version = synchronized(lock) { ++session.planVersion }
+        do {
+            val page = session.pageNumber
+            val queue = withContext(dispatcher) { planQueue(session, page) } ?: return
+            // 計算中にページが進んでいれば、進んだ位置から計算し直す。
+        } while (!applyPlan(session, version, page, queue))
+    }
+
+    private suspend fun planQueue(
+        session: Session,
+        page: Int,
+    ): PrefetchQueue? {
+        val targets = planWindow(session, page) ?: return null
+        val cached =
+            targets
+                .mapTo(mutableSetOf()) { it.bookId }
+                .flatMap { store.listByBook(session.server.id, it) }
+                .mapTo(HashSet()) { Triple(it.bookId, it.resourcePath, it.variant) }
+        return PrefetchQueue(targets) { target ->
+            Triple(target.bookId, target.resourcePath, target.variant) in cached
         }
     }
+
+    /** [page]が古くて使えないときだけfalse。Bookが変わった、または後発の計算があるなら何もしない。 */
+    private fun applyPlan(
+        session: Session,
+        version: Int,
+        page: Int,
+        queue: PrefetchQueue,
+    ): Boolean =
+        synchronized(lock) {
+            val superseded = this.session !== session || session.planVersion != version
+            if (!superseded && session.pageNumber != page) return false
+            if (!superseded) {
+                session.queue = queue
+                session.total = session.remaining()
+                session.workAdded.update { it + 1 }
+                publishState(session)
+            }
+            true
+        }
 
     private fun planWindow(
         session: Session,
         page: Int,
     ): List<PrefetchTarget>? =
         if (session.isEpub) {
-            session.epubManifest?.let { PrefetchPlanner.planEpub(session.book.id, it, page, session.nextBooks) }
+            session.epubManifest?.let {
+                PrefetchPlanner.planEpub(session.book.id, it, page, session.nextBooks, session.nextManifests)
+            }
         } else {
-            PrefetchPlanner.plan(session.book, page, session.nextBooks)
+            PrefetchPlanner.plan(session.book, page, session.nextBooks, session.nextManifests)
         }
 
     /** [lock]保持中に呼ぶ。停止・差し替え済みSessionの状態は公開しない。 */
@@ -361,10 +428,9 @@ class PrefetchControllerImpl(
                 serverId = session.server.id,
                 bookId = target.bookId,
                 resourcePath = target.resourcePath,
-                resourceKind = target.resourceKind,
                 variant = target.variant,
             )
-        return cache.getOrFetch(key) { download(session.server, target) }
+        return cache.getOrFetch(key, target.resourceKind) { download(session.server, target) }
     }
 
     private suspend fun download(

@@ -4,6 +4,7 @@ import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
+import dev.komrd.core.data.epub.EpubRepository
 import dev.komrd.core.database.dao.EpubProgressQueueDao
 import dev.komrd.core.database.dao.ReadProgressQueueDao
 import dev.komrd.core.network.KomgaClientFactory
@@ -31,5 +32,6 @@ object SyncModule {
         clientFactory: KomgaClientFactory,
         trustStore: ServerTrustStore,
         queueDao: EpubProgressQueueDao,
-    ): EpubProgressSyncEngine = EpubProgressSyncEngineImpl(clientFactory, trustStore, queueDao)
+        epubRepository: EpubRepository,
+    ): EpubProgressSyncEngine = EpubProgressSyncEngineImpl(clientFactory, trustStore, queueDao, epubRepository)
 }

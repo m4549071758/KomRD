@@ -28,6 +28,10 @@ import dev.komrd.core.model.SpreadMode
 import dev.komrd.core.network.KomgaClientFactory
 import dev.komrd.core.network.auth.InMemorySessionStore
 import dev.komrd.core.network.tls.InMemoryServerTrustStore
+import dev.komrd.core.prefetch.BackgroundFetchPolicy
+import dev.komrd.core.prefetch.NetworkDecision
+import dev.komrd.core.prefetch.NetworkPauseReason
+import dev.komrd.core.prefetch.NetworkPolicy
 import dev.komrd.core.prefetch.PrefetchContext
 import dev.komrd.core.prefetch.PrefetchContextStore
 import dev.komrd.core.prefetch.PrefetchController
@@ -64,6 +68,7 @@ import java.security.cert.X509Certificate
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 @OptIn(ExperimentalCoroutinesApi::class)
+@Suppress("LargeClass")
 class ReaderViewModelTest {
     private val testDispatcher = StandardTestDispatcher()
 
@@ -367,21 +372,22 @@ class ReaderViewModelTest {
         }
 
     @Test
-    fun pageTurnedWhileResolvingNextBook_prefetchStartsFromThatPage() =
+    fun prefetch_startsWithoutWaitingForNextBook_andFollowsPageTurns() =
         runTest(testDispatcher) {
             val controller = FakePrefetchController()
             val vm =
                 viewModel(
                     readerRepository = FakeReaderRepository { KomgaResult.Success(threePages().copy(seriesId = "x")) },
                     prefetchController = controller,
-                    nextBookResolver = FakeNextBookResolver(delayMillis = 1_000),
+                    nextBookResolver = FakeNextBookResolver(delayMillis = 1_000, nextBookIds = listOf("book-2")),
                 )
             vm.bind("s1", "book-1")
             testScheduler.advanceTimeBy(500)
             vm.setCurrentPage(2)
             advanceUntilIdle()
 
-            assertEquals(listOf(3), controller.pageNumbers)
+            assertEquals(listOf(1, 3), controller.pageNumbers)
+            assertEquals(listOf("book-2"), controller.nextBookIds)
         }
 
     @Test
@@ -479,11 +485,68 @@ class ReaderViewModelTest {
             val vm = viewModel(readerRepository = repository, spreadModeStore = spreadStore)
             vm.bind("s1", "book-1")
             advanceUntilIdle()
-            assertEquals(0, repository.dimensionRequests)
+            assertTrue(repository.dimensionRequests.isEmpty())
 
             spreadStore.set(SpreadMode.ALWAYS)
             advanceUntilIdle()
-            assertEquals(1, repository.dimensionRequests)
+            assertEquals(listOf(false), repository.dimensionRequests)
+        }
+
+    @Test
+    fun dimensions_followPrefetchSettingAndNetwork() =
+        runTest(testDispatcher) {
+            val settings = FakePrefetchSettingsStore(enabled = MutableStateFlow(false))
+            val network = MutableStateFlow<NetworkDecision>(NetworkDecision.Run)
+            val repository = FakeReaderRepository { KomgaResult.Success(threePages()) }
+            val vm = viewModel(readerRepository = repository, prefetchSettingsStore = settings, network = network)
+            vm.bind("s1", "book-1")
+            advanceUntilIdle()
+            assertEquals("OFFなら保存済みの画像だけ", listOf(true), repository.dimensionRequests)
+
+            settings.enabled.value = true
+            advanceUntilIdle()
+            network.value = NetworkDecision.Pause(NetworkPauseReason.MobileBlocked)
+            advanceUntilIdle()
+
+            assertEquals(listOf(true, false, true), repository.dimensionRequests)
+        }
+
+    @Test
+    fun nextBook_isNotResolvedOnBlockedNetwork() =
+        runTest(testDispatcher) {
+            val network =
+                MutableStateFlow<NetworkDecision>(NetworkDecision.Pause(NetworkPauseReason.MobileBlocked))
+            val controller = FakePrefetchController()
+            val vm =
+                viewModel(
+                    readerRepository = FakeReaderRepository { KomgaResult.Success(threePages()) },
+                    prefetchController = controller,
+                    nextBookResolver = FakeNextBookResolver(nextBookIds = listOf("book-2")),
+                    network = network,
+                )
+            vm.bind("s1", "book-1")
+            advanceUntilIdle()
+            assertTrue(controller.nextBookIds.isEmpty())
+
+            network.value = NetworkDecision.Run
+            advanceUntilIdle()
+            assertEquals(listOf("book-2"), controller.nextBookIds)
+        }
+
+    @Test
+    fun displayedPage_fillsItsOwnDimensions_withoutReplacingKnownOnes() =
+        runTest(testDispatcher) {
+            val settings = FakePrefetchSettingsStore(enabled = MutableStateFlow(false))
+            val repository = FakeReaderRepository { KomgaResult.Success(threePages()) }
+            val vm = viewModel(readerRepository = repository, prefetchSettingsStore = settings)
+            vm.bind("s1", "book-1")
+            advanceUntilIdle()
+
+            vm.onPageMeasured(2, 30, 40)
+            vm.onPageMeasured(2, 3, 4)
+
+            val pages = (vm.uiState.value as ReaderUiState.Ready).book.pages
+            assertEquals(listOf(null, 30, null), pages.map { it.width })
         }
 
     private fun threePages() = bookDetail("book-1").copy(pages = (1..3).map { BookPage(it, "u$it") })
@@ -669,6 +732,7 @@ class ReaderViewModelTest {
         prefetchSettingsStore: PrefetchSettingsStore = FakePrefetchSettingsStore(),
         prefetchContextStore: PrefetchContextStore = FakePrefetchContextStore(),
         nextBookResolver: NextBookResolver = FakeNextBookResolver(),
+        network: Flow<NetworkDecision> = flowOf(NetworkDecision.Run),
         bookmarkRepository: BookmarkRepository = FakeBookmarkRepository(),
     ): ReaderViewModel =
         ReaderViewModel(
@@ -693,6 +757,13 @@ class ReaderViewModelTest {
             prefetchSettingsStore = prefetchSettingsStore,
             prefetchContextStore = prefetchContextStore,
             nextBookResolver = nextBookResolver,
+            backgroundFetchPolicy =
+                BackgroundFetchPolicy(
+                    prefetchSettingsStore,
+                    object : NetworkPolicy {
+                        override val decisions = network
+                    },
+                ),
             bookmarkRepository = bookmarkRepository,
             applicationScope = CoroutineScope(testDispatcher),
         )
@@ -762,14 +833,15 @@ private class FakeReaderRepository(
         bookId: String,
     ): KomgaResult<BookDetail> = load()
 
-    var dimensionRequests = 0
-        private set
+    /** 要求ごとの`cachedOnly`。 */
+    val dimensionRequests = mutableListOf<Boolean>()
 
     override fun resolveDimensions(
         server: Server,
         book: BookDetail,
         fromIndex: Int,
-    ): Flow<List<BookPage>> = dimensions.onStart { dimensionRequests++ }
+        cachedOnly: Boolean,
+    ): Flow<List<BookPage>> = dimensions.onStart { dimensionRequests += cachedOnly }
 }
 
 private class FakeReadingDirectionStore(
@@ -821,8 +893,9 @@ internal class FakeReadProgressSyncEngine : ReadProgressSyncEngine {
     }
 }
 
-private class FakePrefetchSettingsStore : PrefetchSettingsStore {
-    override val enabled: Flow<Boolean> = MutableStateFlow(true)
+private class FakePrefetchSettingsStore(
+    override val enabled: MutableStateFlow<Boolean> = MutableStateFlow(true),
+) : PrefetchSettingsStore {
     override val nextBooks: Flow<Int> = MutableStateFlow(1)
     override val parallelism: Flow<Int> = MutableStateFlow(2)
     override val retentionDays: Flow<Int> = MutableStateFlow(3)
@@ -859,10 +932,21 @@ internal class FakePrefetchController(
         currentBook: BookDetail,
         currentPageNumber: Int,
         nextBooks: List<dev.komrd.core.model.NextBook>,
+        epubManifest: dev.komrd.core.model.EpubManifest?,
     ) {
         boundServerId = server.id
         boundBookId = currentBook.id
         pageNumbers += currentPageNumber
+    }
+
+    val nextBookIds = mutableListOf<String>()
+
+    override fun setNextBooks(
+        serverId: String,
+        bookId: String,
+        nextBooks: List<dev.komrd.core.model.NextBook>,
+    ) {
+        nextBookIds += nextBooks.map { it.bookId }
     }
 
     override fun onPageChanged(currentPageNumber: Int) {
@@ -901,15 +985,21 @@ internal class FakePrefetchContextStore : PrefetchContextStore {
 
 private class FakeNextBookResolver(
     private val delayMillis: Long = 0L,
+    private val nextBookIds: List<String> = emptyList(),
 ) : dev.komrd.core.data.prefetch.NextBookResolver {
     override suspend fun resolve(
         server: Server,
         currentBookId: String,
-        context: dev.komrd.core.model.ReadingContext,
+        readListId: String?,
         count: Int,
     ): KomgaResult<List<dev.komrd.core.model.NextBook>> {
         delay(delayMillis)
-        return KomgaResult.Success(emptyList())
+        return KomgaResult.Success(
+            nextBookIds.map {
+                dev.komrd.core.model
+                    .NextBook(it, 1)
+            },
+        )
     }
 }
 

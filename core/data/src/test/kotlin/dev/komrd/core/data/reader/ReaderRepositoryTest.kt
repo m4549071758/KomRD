@@ -137,7 +137,8 @@ class ReaderRepositoryTest {
                 val result = repository.loadBook(server.asServer(), "book-1") as KomgaResult.Success
                 assertNull("開く前には調べない", result.value.pages[1].width)
 
-                val pages = repository.resolveDimensions(server.asServer(), result.value, 0).toList().last()
+                val dimensions = repository.resolveDimensions(server.asServer(), result.value, 0, cachedOnly = false)
+                val pages = dimensions.toList().last()
                 assertEquals(3, pages.size)
                 // page 1, 3 はmetadataのまま。page 2 はresolverが埋めた実寸。
                 assertEquals(800, pages[0].width)
@@ -179,6 +180,7 @@ class ReaderRepositoryTest {
                         client: dev.komrd.core.network.KomgaClient,
                         book: dev.komrd.core.model.BookDetail,
                         page: dev.komrd.core.model.BookPage,
+                        cachedOnly: Boolean,
                     ) = page.also { asked += it.number }
                 }
             val pages =
@@ -191,7 +193,8 @@ class ReaderRepositoryTest {
                     .BookDetail(id = "b", serverId = "s1", name = "b", pages = pages)
             val server = Server("s1", "Home", "https://k.example", AuthMethod.ApiKey("k"))
 
-            val emitted = repository(offline).resolveDimensions(server, book, fromIndex = 6).toList()
+            val dimensions = repository(offline).resolveDimensions(server, book, fromIndex = 6, cachedOnly = false)
+            val emitted = dimensions.toList()
 
             assertTrue(emitted.isEmpty())
             assertEquals("圏外なら最初の組で打ち切る", listOf(7, 8), asked)
@@ -244,6 +247,7 @@ class ReaderRepositoryTest {
             client: dev.komrd.core.network.KomgaClient,
             book: dev.komrd.core.model.BookDetail,
             page: dev.komrd.core.model.BookPage,
+            cachedOnly: Boolean,
         ): dev.komrd.core.model.BookPage = page.copy(width = 1000, height = 1500)
     }
 

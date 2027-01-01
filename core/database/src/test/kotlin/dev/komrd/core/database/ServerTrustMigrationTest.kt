@@ -277,4 +277,34 @@ class ServerTrustMigrationTest {
         }
         migratedDb.close()
     }
+
+    @Test
+    fun migrate9To10_keepsProgressAndBookmarks_forCurrentAccount() {
+        val dbName = "migration_test_9_10"
+        val oldDb = helper.createDatabase(dbName, 9)
+        listOf(
+            "INSERT INTO servers (id, name, baseUrl, authType, username, secretCiphertext, secretIv, createdAt) " +
+                "VALUES ('s1', 'Home', 'https://k.example', 'API_KEY', NULL, X'010203', X'09', 1)",
+            "INSERT INTO read_progress_queue (serverId, bookId, page, completed, updatedAt) " +
+                "VALUES ('s1', 'b1', 7, 1, 5)",
+            "INSERT INTO epub_progress_queue (serverId, bookId, locatorJson, updatedAt) VALUES ('s1', 'b2', '{}', 6)",
+            "INSERT INTO bookmarks (serverId, bookId, pageNumber, note, createdAt) VALUES ('s1', 'b1', 3, 'memo', 8)",
+        ).forEach(oldDb::execSQL)
+        oldDb.close()
+
+        val migratedDb = helper.runMigrationsAndValidate(dbName, 10, true, MIGRATION_9_10)
+
+        for (row in listOf(
+            "read_progress_queue WHERE bookId = 'b1' AND page = 7 AND completed = 1 AND updatedAt = 5",
+            "epub_progress_queue WHERE bookId = 'b2' AND locatorJson = '{}' AND serverPositionUnknown = 0",
+            "bookmarks WHERE bookId = 'b1' AND pageNumber = 3 AND note = 'memo' AND createdAt = 8",
+        )) {
+            val count = "SELECT COUNT(*) FROM $row AND accountKey = (SELECT accountKey FROM servers)"
+            migratedDb.query(count).use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals(row, 1, cursor.getInt(0))
+            }
+        }
+        migratedDb.close()
+    }
 }

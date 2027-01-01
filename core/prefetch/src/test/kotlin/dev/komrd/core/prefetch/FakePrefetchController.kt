@@ -1,6 +1,7 @@
 package dev.komrd.core.prefetch
 
 import dev.komrd.core.model.BookDetail
+import dev.komrd.core.model.EpubManifest
 import dev.komrd.core.model.NextBook
 import dev.komrd.core.model.Server
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -45,6 +46,7 @@ class FakePrefetchController(
         currentBook: BookDetail,
         currentPageNumber: Int,
         nextBooks: List<NextBook>,
+        epubManifest: EpubManifest?,
     ) {
         boundServerId = server.id
         boundBookId = currentBook.id
@@ -52,6 +54,12 @@ class FakePrefetchController(
         // 本番の PrefetchControllerImpl と同様に start で Running へ遷移（テストで Idle へ戻して完了を駆動）。
         _state.value = PrefetchState.Running(remaining = startCalls.size, total = startCalls.size)
     }
+
+    override fun setNextBooks(
+        serverId: String,
+        bookId: String,
+        nextBooks: List<NextBook>,
+    ) = Unit
 
     override fun onPageChanged(currentPageNumber: Int) = Unit
 

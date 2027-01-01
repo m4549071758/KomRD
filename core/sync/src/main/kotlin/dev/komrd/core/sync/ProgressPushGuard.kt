@@ -20,7 +20,7 @@ internal class ProgressPushGuard {
     suspend fun flushAll(
         serverId: String,
         bookIds: suspend () -> List<String>,
-        push: suspend (bookId: String) -> KomgaResult<Unit>,
+        push: suspend (bookId: String) -> KomgaResult<*>,
     ) {
         if (!flushingServers.add(serverId)) return
         try {

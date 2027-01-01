@@ -43,7 +43,7 @@ class ReadProgressQueueDaoTest {
     fun upsert_then_find_returnsEntry() =
         runTest {
             dao.upsert(entry("s1", "b1", page = 5, completed = false, updatedAt = 100L))
-            val found = dao.find("s1", "b1")
+            val found = dao.find("s1", "", "b1")
             assertEquals(5, found?.page)
             assertEquals(false, found?.completed)
         }
@@ -55,7 +55,7 @@ class ReadProgressQueueDaoTest {
             dao.upsert(entry("s1", "b1", page = 6, completed = false, updatedAt = 200L))
             dao.upsert(entry("s1", "b1", page = 7, completed = true, updatedAt = 300L))
 
-            val found = dao.find("s1", "b1")
+            val found = dao.find("s1", "", "b1")
             assertEquals(7, found?.page)
             assertEquals(true, found?.completed)
             assertEquals(300L, found?.updatedAt)
@@ -69,11 +69,11 @@ class ReadProgressQueueDaoTest {
             dao.upsert(entry("s1", "b2", page = 9, completed = true, updatedAt = 2L))
             dao.upsert(entry("s2", "b1", page = 1, completed = false, updatedAt = 3L))
 
-            val s1 = dao.findByServer("s1")
+            val s1 = dao.findByAccount("s1", "")
             assertEquals(2, s1.size)
             assertTrue(s1.any { it.bookId == "b1" && it.page == 3 })
             assertTrue(s1.any { it.bookId == "b2" && it.page == 9 })
-            assertTrue(dao.findByServer("s2").all { it.serverId == "s2" })
+            assertTrue(dao.findByAccount("s2", "").all { it.serverId == "s2" })
         }
 
     @Test
@@ -83,14 +83,14 @@ class ReadProgressQueueDaoTest {
             dao.upsert(entry("s1", "b2", page = 4, completed = false, updatedAt = 2L))
 
             // 送信中に上書きされた行は消さない。
-            dao.delete("s1", "b1", page = 2, completed = false, updatedAt = 1L)
-            dao.delete("s1", "b1", page = 3, completed = false, updatedAt = 0L)
-            assertEquals(3, dao.find("s1", "b1")?.page)
+            dao.delete("s1", "", "b1", page = 2, completed = false, updatedAt = 1L)
+            dao.delete("s1", "", "b1", page = 3, completed = false, updatedAt = 0L)
+            assertEquals(3, dao.find("s1", "", "b1")?.page)
 
-            dao.delete("s1", "b1", page = 3, completed = false, updatedAt = 1L)
+            dao.delete("s1", "", "b1", page = 3, completed = false, updatedAt = 1L)
 
-            assertNull(dao.find("s1", "b1"))
-            assertEquals(4, dao.find("s1", "b2")?.page)
+            assertNull(dao.find("s1", "", "b1"))
+            assertEquals(4, dao.find("s1", "", "b2")?.page)
         }
 
     private fun server(id: String) =

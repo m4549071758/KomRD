@@ -26,6 +26,7 @@ class EpubProgressSyncEngineTest {
     private lateinit var ws: MockWebServer
     private lateinit var dao: FakeEpubQueueDao
     private lateinit var engine: EpubProgressSyncEngine
+    private val books = FakeEpubRepository()
 
     @Before
     fun setUp() {
@@ -41,6 +42,7 @@ class EpubProgressSyncEngineTest {
                     ),
                 trustStore = InMemoryServerTrustStore(),
                 queueDao = dao,
+                epubRepository = books,
                 clock = { 0L },
             )
     }
@@ -56,10 +58,10 @@ class EpubProgressSyncEngineTest {
             ws.enqueue(MockResponse.Builder().code(204).build())
 
             val locator = locator("OEBPS/ch1.xhtml", progression = 0.5f, totalProgression = 0.25f, position = 1)
-            val result = engine.sync(server(), "book-1", locator)
+            val result = engine.sync(server(), "book-1", locator, serverPositionUnknown = false)
 
             assertTrue(result is KomgaResult.Success)
-            assertNull(dao.find("s1", "book-1"))
+            assertNull(dao.find("s1", "", "book-1"))
             val recorded = ws.takeRequest()
             assertEquals("PUT", recorded.method)
             assertEquals("/api/v1/books/book-1/progression", recorded.target)
@@ -76,12 +78,12 @@ class EpubProgressSyncEngineTest {
             ws.enqueue(MockResponse.Builder().code(500).build())
 
             val locator = locator("OEBPS/ch1.xhtml", progression = 0f, totalProgression = 0f, position = 0)
-            val result = engine.sync(server(), "book-1", locator)
+            val result = engine.sync(server(), "book-1", locator, serverPositionUnknown = false)
 
             assertTrue(result is KomgaResult.Failure)
             assertTrue((result as KomgaResult.Failure).error is KomgaError.Http)
             // 失敗時はキューへ残留(オフライン/瞬断)。最新locatorが集約済みで残る。
-            val entry = dao.find("s1", "book-1")
+            val entry = dao.find("s1", "", "book-1")
             assertEquals("book-1", entry?.bookId)
             assertTrue(entry?.locatorJson?.contains("OEBPS/ch1.xhtml") == true)
         }
@@ -93,10 +95,10 @@ class EpubProgressSyncEngineTest {
             ws.enqueue(MockResponse.Builder().code(500).build()) // 1回目失敗(残留)
             ws.enqueue(MockResponse.Builder().code(204).build()) // 2回目成功
 
-            engine.sync(server(), "book-1", locator("ch1.xhtml", 0f, 0f, 0))
-            engine.sync(server(), "book-1", locator("ch1.xhtml", 0.75f, 0.375f, 0))
+            engine.sync(server(), "book-1", locator("ch1.xhtml", 0f, 0f, 0), serverPositionUnknown = false)
+            engine.sync(server(), "book-1", locator("ch1.xhtml", 0.75f, 0.375f, 0), serverPositionUnknown = false)
 
-            assertNull(dao.find("s1", "book-1"))
+            assertNull(dao.find("s1", "", "book-1"))
             assertEquals(2, ws.requestCount)
             ws.takeRequest() // 1回目(0f・500失敗)
             val second = ws.takeRequest() // 2回目(0.75f・204成功)
@@ -114,8 +116,8 @@ class EpubProgressSyncEngineTest {
 
             engine.flushPending(server())
 
-            assertNull(dao.find("s1", "b1"))
-            assertNull(dao.find("s1", "b2"))
+            assertNull(dao.find("s1", "", "b1"))
+            assertNull(dao.find("s1", "", "b2"))
             assertEquals(2, ws.requestCount)
         }
 
@@ -129,8 +131,8 @@ class EpubProgressSyncEngineTest {
 
             engine.flushPending(server())
 
-            assertTrue(dao.find("s1", "b1") != null) // 残留
-            assertNull(dao.find("s1", "b2"))
+            assertTrue(dao.find("s1", "", "b1") != null) // 残留
+            assertNull(dao.find("s1", "", "b2"))
         }
 
     @Test
@@ -148,9 +150,9 @@ class EpubProgressSyncEngineTest {
                     }
                 }
 
-            engine.sync(server(), "b1", locator("ch1.xhtml", 0.1f, 0.1f, 1))
+            engine.sync(server(), "b1", locator("ch1.xhtml", 0.1f, 0.1f, 1), serverPositionUnknown = false)
 
-            assertTrue(dao.find("s1", "b1")?.locatorJson?.contains("ch2.xhtml") == true)
+            assertTrue(dao.find("s1", "", "b1")?.locatorJson?.contains("ch2.xhtml") == true)
         }
 
     @Test
@@ -168,10 +170,13 @@ class EpubProgressSyncEngineTest {
 
             (1..5)
                 .map { n -> locator("c$n", 0f, 0f, n) }
-                .map { async(kotlinx.coroutines.Dispatchers.IO) { engine.sync(server(), "b1", it) } }
-                .awaitAll()
+                .map {
+                    async(kotlinx.coroutines.Dispatchers.IO) {
+                        engine.sync(server(), "b1", it, serverPositionUnknown = false)
+                    }
+                }.awaitAll()
 
-            assertNull(dao.find("s1", "b1"))
+            assertNull(dao.find("s1", "", "b1"))
             assertEquals("同時に送らない", 1, maxConcurrentRequests(ws))
         }
 
@@ -213,6 +218,77 @@ class EpubProgressSyncEngineTest {
 
             assertEquals(0.5f, remaining?.progression)
             assertEquals(1, ws.requestCount)
+        }
+
+    @Test
+    fun exactPosition_isSentAsIs_andOnlyPastLastPositionIsPulledBack() =
+        runTest {
+            books.positions =
+                KomgaResult.Success(
+                    listOf(0f, 0.25f, 0.5f, 0.75f).mapIndexed { i, p -> locator("ch1.xhtml", p, p / 2, i + 1) },
+                )
+            for (read in listOf(0.6f, 1f)) {
+                ws.enqueue(MockResponse.Builder().code(204).build())
+                engine.sync(server(), "b1", locator("ch1.xhtml", read, read, 0), serverPositionUnknown = false)
+            }
+
+            val (between, pastLast) = List(2) { ws.takeRequest().body!!.utf8() }
+            assertTrue(between, "\"progression\":0.6" in between && "\"position\":3" in between)
+            assertTrue(pastLast, "\"progression\":0.75" in pastLast && "\"position\":4" in pastLast)
+        }
+
+    @Test
+    fun positionsUnavailable_keepsExactPosition_andSendsItOnceTheyArrive() =
+        runTest {
+            books.positions = KomgaResult.Failure(KomgaError.Network("timeout"))
+
+            val result =
+                engine.sync(server(), "b1", locator("ch1.xhtml", 0.6f, 0.3f, 0), serverPositionUnknown = false)
+            assertTrue(result is KomgaResult.Failure)
+            assertEquals("章頭で代用して送らない", 0, ws.requestCount)
+            assertEquals(0.6f, engine.flushBook(server(), "b1")?.progression)
+
+            books.positions =
+                KomgaResult.Success(listOf(locator("ch1.xhtml", 0f, 0f, 1), locator("ch1.xhtml", 0.9f, 0.4f, 2)))
+            ws.enqueue(MockResponse.Builder().code(204).build())
+            engine.flushPending(server())
+
+            assertTrue("\"progression\":0.6" in ws.takeRequest().body!!.utf8())
+            assertNull(dao.find("s1", "", "b1"))
+        }
+
+    @Test
+    fun unknownServerPosition_waitsUntilConfirmed_andNeverMovesServerBack() =
+        runTest {
+            suspend fun read(total: Float): KomgaResult<Boolean> {
+                val locator = locator("ch1.xhtml", 0.5f, total, 0)
+                return engine.sync(server(), "b1", locator, serverPositionUnknown = true)
+            }
+
+            books.progression = KomgaResult.Failure(KomgaError.Network("offline"))
+            assertTrue(read(0.1f) is KomgaResult.Failure)
+            assertEquals("通信できるまで端末に残す", 0.5f, engine.flushBook(server(), "b1")?.progression)
+
+            books.progression = KomgaResult.Success(locator("ch9.xhtml", 0f, 0.8f, 9))
+            assertEquals(KomgaResult.Success(false), read(0.2f))
+            assertNull("サーバの方が進んでいる", dao.find("s1", "", "b1"))
+            assertEquals(0, ws.requestCount)
+
+            ws.enqueue(MockResponse.Builder().code(204).build())
+            assertEquals(KomgaResult.Success(true), read(0.9f))
+        }
+
+    @Test
+    fun positionOfAnotherAccount_isNeitherReturnedNorSent() =
+        runTest {
+            dao.upsert(entry("s1", "b1", "ch1.xhtml", 0.5f, 1L).copy(accountKey = "alice"))
+            val bob = server().copy(accountKey = "bob")
+
+            assertNull(engine.flushBook(bob, "b1"))
+            engine.flushPending(bob)
+
+            assertEquals(0, ws.requestCount)
+            assertTrue(dao.find("s1", "alice", "b1") != null)
         }
 
     /** 前の応答を返す前に次の要求が届いていれば、接続が2本以上になる。 */
@@ -259,28 +335,65 @@ class EpubProgressSyncEngineTest {
 
     /** キューをインメモリMap(複合PK)で模倣。upsert=同book上書き(集約)。 */
     private class FakeEpubQueueDao : EpubProgressQueueDao {
-        private val map = java.util.concurrent.ConcurrentHashMap<Pair<String, String>, EpubEntry>()
+        private val map = java.util.concurrent.ConcurrentHashMap<Triple<String, String, String>, EpubEntry>()
 
         override suspend fun upsert(entity: EpubEntry) {
-            map[entity.serverId to entity.bookId] = entity
+            map[Triple(entity.serverId, entity.accountKey, entity.bookId)] = entity
         }
 
         override suspend fun find(
             serverId: String,
+            accountKey: String,
             bookId: String,
-        ): EpubEntry? = map[serverId to bookId]
+        ): EpubEntry? = map[Triple(serverId, accountKey, bookId)]
 
-        override suspend fun findByServer(id: String): List<EpubEntry> = map.values.filter { it.serverId == id }
+        override suspend fun findByAccount(
+            serverId: String,
+            accountKey: String,
+        ): List<EpubEntry> = map.values.filter { it.serverId == serverId && it.accountKey == accountKey }
 
         override suspend fun delete(
             serverId: String,
+            accountKey: String,
             bookId: String,
             locatorJson: String,
             updatedAt: Long,
         ) {
-            map.remove(serverId to bookId, EpubEntry(serverId, bookId, locatorJson, updatedAt))
+            map.values.removeIf {
+                it.serverId == serverId &&
+                    it.accountKey == accountKey &&
+                    it.bookId == bookId &&
+                    it.locatorJson == locatorJson &&
+                    it.updatedAt == updatedAt
+            }
         }
     }
 }
 
 private typealias EpubEntry = EpubProgressQueueEntity
+
+private class FakeEpubRepository : dev.komrd.core.data.epub.EpubRepository {
+    var positions: KomgaResult<List<EpubLocator>> = KomgaResult.Success(emptyList())
+    var progression: KomgaResult<EpubLocator?> = KomgaResult.Success(null)
+
+    override suspend fun loadManifest(
+        server: Server,
+        bookId: String,
+    ) = error("unused")
+
+    override suspend fun loadResource(
+        server: Server,
+        bookId: String,
+        href: String,
+    ) = error("unused")
+
+    override suspend fun loadPositions(
+        server: Server,
+        bookId: String,
+    ) = positions
+
+    override suspend fun loadProgression(
+        server: Server,
+        bookId: String,
+    ) = progression
+}
