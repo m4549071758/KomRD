@@ -194,7 +194,9 @@ class ReaderViewModel
             lastVisibleIndex: Int = index,
         ) {
             val current = uiStateFlow.value as? ReaderUiState.Ready ?: return
-            val lastPage = current.book.pages.lastIndex.coerceAtLeast(0)
+            val lastPage =
+                current.book.pages.lastIndex
+                    .coerceAtLeast(0)
             val first = index.coerceIn(0, lastPage)
             val pages = VisiblePages(first, lastVisibleIndex.coerceIn(first, lastPage))
             if (pages == visiblePages) return
