@@ -26,7 +26,7 @@ class PrefetchControllerNetworkPolicyTest {
             val policy = FakeNetworkPolicy(NetworkDecision.Pause(NetworkPauseReason.Offline))
             val ctrl = controller(this, fetcher, store, policy, parallelism = 1)
 
-            ctrl.start(server(), book("b1", listOf(1, 2, 3)), currentPageNumber = 1, nextBook = null)
+            ctrl.start(server(), book("b1", listOf(1, 2, 3)), currentPageNumber = 1, nextBooks = emptyList())
             advanceUntilIdle() // policyJobがPause→pause()、ワーカーはpage1でgate待機
 
             fetcher.releaseGate()
@@ -50,7 +50,7 @@ class PrefetchControllerNetworkPolicyTest {
             val policy = FakeNetworkPolicy(NetworkDecision.Run)
             val ctrl = controller(this, fetcher, store, policy, parallelism = 1)
 
-            ctrl.start(server(), book("b1", listOf(1, 2, 3)), currentPageNumber = 1, nextBook = null)
+            ctrl.start(server(), book("b1", listOf(1, 2, 3)), currentPageNumber = 1, nextBooks = emptyList())
             advanceUntilIdle()
             ctrl.stop()
 

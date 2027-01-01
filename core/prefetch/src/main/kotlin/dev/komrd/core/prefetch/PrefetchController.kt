@@ -22,7 +22,7 @@ interface PrefetchController {
         server: Server,
         currentBook: BookDetail,
         currentPageNumber: Int,
-        nextBook: NextBook?,
+        nextBooks: List<NextBook>,
     )
 
     fun onPageChanged(currentPageNumber: Int)

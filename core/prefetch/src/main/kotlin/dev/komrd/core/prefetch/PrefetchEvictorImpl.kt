@@ -49,7 +49,7 @@ class PrefetchEvictorImpl
         ): Int =
             when {
                 entry.serverId != window.serverId -> TIER_OUT_OF_CONTEXT
-                entry.bookId == window.nextBookId -> TIER_PROTECTED
+                entry.bookId in window.nextBookIds -> TIER_PROTECTED
                 entry.bookId == window.currentBookId -> tierOfCurrentBook(entry, window)
                 else -> TIER_OUT_OF_CONTEXT
             }

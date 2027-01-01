@@ -302,19 +302,19 @@ class EpubReaderViewModel
                     seriesId != null -> ReadingContext.Series(seriesId)
                     else -> null
                 }
-            val nextBook =
+            val nextBooks =
                 if (nextBooksCount > 0 && context != null) {
-                    (nextBookResolver.resolve(server, book.id, context) as? KomgaResult.Success)?.value
+                    val resolved = nextBookResolver.resolve(server, book.id, context, nextBooksCount)
+                    (resolved as? KomgaResult.Success)?.value.orEmpty()
                 } else {
-                    null
+                    emptyList()
                 }
             val ctx =
                 PrefetchContext(
                     serverId = server.id,
                     bookId = book.id,
                     currentPage = currentChapterIndex(),
-                    nextBookId = nextBook?.bookId,
-                    nextBookPagesCount = nextBook?.pagesCount,
+                    nextBooks = nextBooks,
                 )
             savedContext = ctx
             prefetchContextStore.save(ctx)
@@ -336,7 +336,7 @@ class EpubReaderViewModel
             if (alreadyRunningSameBook) {
                 prefetchController.onPageChanged(currentChapterIndex())
             } else {
-                prefetchController.start(server, book, currentChapterIndex(), nextBook)
+                prefetchController.start(server, book, currentChapterIndex(), nextBooks)
             }
         }
 

@@ -320,21 +320,21 @@ class ReaderViewModel
                     seriesId != null -> ReadingContext.Series(seriesId)
                     else -> null
                 }
-            val nextBook =
+            val nextBooks =
                 if (nextBooksCount > 0 && context != null) {
-                    (nextBookResolver.resolve(server, book.id, context) as? KomgaResult.Success)?.value
+                    val resolved = nextBookResolver.resolve(server, book.id, context, nextBooksCount)
+                    (resolved as? KomgaResult.Success)?.value.orEmpty()
                 } else {
-                    null
+                    emptyList()
                 }
 
-            // 実行文脈を永続化（start時1回）。nextBookId/pagesCountで復元時の再解決を回避。
+            // 実行文脈を永続化（start時1回）。次冊も保存し、復元時の再解決を回避。
             val ctx =
                 PrefetchContext(
                     serverId = server.id,
                     bookId = book.id,
                     currentPage = currentPageNumber(book),
-                    nextBookId = nextBook?.bookId,
-                    nextBookPagesCount = nextBook?.pagesCount,
+                    nextBooks = nextBooks,
                 )
             savedContext = ctx
             prefetchContextStore.save(ctx)
@@ -358,7 +358,7 @@ class ReaderViewModel
             if (alreadyRunningSameBook) {
                 prefetchController.onPageChanged(currentPageNumber(book))
             } else {
-                prefetchController.start(server, book, currentPageNumber(book), nextBook)
+                prefetchController.start(server, book, currentPageNumber(book), nextBooks)
             }
         }
 

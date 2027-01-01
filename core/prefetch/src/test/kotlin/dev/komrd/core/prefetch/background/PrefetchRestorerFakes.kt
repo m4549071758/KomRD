@@ -3,13 +3,10 @@ package dev.komrd.core.prefetch.background
 import dev.komrd.core.common.error.CertificateInfo
 import dev.komrd.core.common.error.KomgaError
 import dev.komrd.core.common.result.KomgaResult
-import dev.komrd.core.data.prefetch.NextBookResolver
 import dev.komrd.core.data.reader.ReaderRepository
 import dev.komrd.core.data.server.ServerRepository
 import dev.komrd.core.model.BookDetail
 import dev.komrd.core.model.ConnectionResult
-import dev.komrd.core.model.NextBook
-import dev.komrd.core.model.ReadingContext
 import dev.komrd.core.model.Server
 import dev.komrd.core.prefetch.PrefetchContext
 import dev.komrd.core.prefetch.PrefetchContextStore
@@ -88,25 +85,6 @@ class FakeReaderRepository(
         server: Server,
         bookId: String,
     ): KomgaResult<BookDetail> = result
-}
-
-/**
- * [NextBookResolver]のin-memory Fake（M4テスト用）。[resolve] で固定結果を返し、呼出を記録する。
- */
-class FakeNextBookResolver(
-    private val result: KomgaResult<NextBook?>,
-) : NextBookResolver {
-    var resolveCalls: Int = 0
-        private set
-
-    override suspend fun resolve(
-        server: Server,
-        currentBookId: String,
-        context: ReadingContext,
-    ): KomgaResult<NextBook?> {
-        resolveCalls++
-        return result
-    }
 }
 
 /**

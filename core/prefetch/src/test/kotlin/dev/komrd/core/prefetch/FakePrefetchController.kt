@@ -11,7 +11,7 @@ import kotlinx.coroutines.flow.asStateFlow
  * [PrefetchController]のin-memory Fake（テスト専用・M4バックグラウンド系テストで使用）。
  *
  * - [state] は [MutableStateFlow] で外部から Running/Idle を直接制御可能。
- * - [start] の呼出引数(server/book/currentPage/nextBook)を記録し、[lastStart] で参照可能。
+ * - [start] の呼出引数(server/book/currentPage/nextBooks)を記録し、[lastStart] で参照可能。
  * - それ以外の操作は記録せず何もしない（M4テストでは使用しないため）。
  */
 class FakePrefetchController(
@@ -29,7 +29,7 @@ class FakePrefetchController(
         val server: Server,
         val book: BookDetail,
         val currentPage: Int,
-        val nextBook: NextBook?,
+        val nextBooks: List<NextBook>,
     )
 
     val startCalls: MutableList<StartCall> = mutableListOf()
@@ -44,11 +44,11 @@ class FakePrefetchController(
         server: Server,
         currentBook: BookDetail,
         currentPageNumber: Int,
-        nextBook: NextBook?,
+        nextBooks: List<NextBook>,
     ) {
         boundServerId = server.id
         boundBookId = currentBook.id
-        startCalls += StartCall(server, currentBook, currentPageNumber, nextBook)
+        startCalls += StartCall(server, currentBook, currentPageNumber, nextBooks)
         // 本番の PrefetchControllerImpl と同様に start で Running へ遷移（テストで Idle へ戻して完了を駆動）。
         _state.value = PrefetchState.Running(remaining = startCalls.size, total = startCalls.size)
     }

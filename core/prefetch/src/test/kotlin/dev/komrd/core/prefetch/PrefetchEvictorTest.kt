@@ -8,7 +8,7 @@ import org.junit.Test
 
 class PrefetchEvictorTest {
     private val window =
-        ProtectedWindow(serverId = "s1", currentBookId = "b1", currentPageNumber = 5, nextBookId = "b2")
+        ProtectedWindow(serverId = "s1", currentBookId = "b1", currentPageNumber = 5, nextBookIds = setOf("b2"))
 
     private fun evictor(
         store: FakePrefetchStore,
@@ -99,7 +99,7 @@ class PrefetchEvictorTest {
                     serverId = "s1",
                     currentBookId = "b1",
                     currentPageNumber = 1,
-                    nextBookId = "b2",
+                    nextBookIds = setOf("b2"),
                     currentChapterIndex = 1,
                     currentChapterHref = "ch2.xhtml",
                 )
@@ -123,7 +123,7 @@ class PrefetchEvictorTest {
                     serverId = "s1",
                     currentBookId = "b1",
                     currentPageNumber = 0,
-                    nextBookId = null,
+                    nextBookIds = emptySet(),
                     currentChapterIndex = 0,
                     currentChapterHref = "ch1.xhtml",
                 )
@@ -147,7 +147,7 @@ class PrefetchEvictorTest {
                     serverId = "s1",
                     currentBookId = "b1",
                     currentPageNumber = 0,
-                    nextBookId = null,
+                    nextBookIds = emptySet(),
                     currentChapterIndex = 0,
                     currentChapterHref = "ch1.xhtml",
                 )

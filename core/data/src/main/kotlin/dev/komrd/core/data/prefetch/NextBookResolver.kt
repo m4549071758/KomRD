@@ -10,11 +10,13 @@ import dev.komrd.core.network.dto.BookDto
 import dev.komrd.core.network.tls.ServerTrustStore
 
 interface NextBookResolver {
+    /** 現在のBookに続く最大[count]冊を読む順に返す。続きが無ければ空。 */
     suspend fun resolve(
         server: Server,
         currentBookId: String,
         context: ReadingContext,
-    ): KomgaResult<NextBook?>
+        count: Int,
+    ): KomgaResult<List<NextBook>>
 }
 
 class NextBookResolverImpl(
@@ -25,12 +27,13 @@ class NextBookResolverImpl(
         server: Server,
         currentBookId: String,
         context: ReadingContext,
-    ): KomgaResult<NextBook?> {
+        count: Int,
+    ): KomgaResult<List<NextBook>> {
         trustStore.load(server.id)
         val client = clientFactory.clientFor(server)
         return when (context) {
-            is ReadingContext.Series -> resolveInSeries(client, context.id, currentBookId)
-            is ReadingContext.ReadList -> resolveInReadList(client, context.id, currentBookId)
+            is ReadingContext.Series -> resolveInSeries(client, context.id, currentBookId, count)
+            is ReadingContext.ReadList -> resolveInReadList(client, context.id, currentBookId, count)
         }
     }
 
@@ -39,7 +42,8 @@ class NextBookResolverImpl(
         client: KomgaClient,
         seriesId: String,
         currentBookId: String,
-    ): KomgaResult<NextBook?> {
+        count: Int,
+    ): KomgaResult<List<NextBook>> {
         val sort = listOf("metadata.numberSort,asc")
         val all = mutableListOf<BookDto>()
         var page = 0
@@ -54,7 +58,7 @@ class NextBookResolverImpl(
                 }
             }
         }
-        return KomgaResult.Success(nextAfter(client, all, currentBookId))
+        return KomgaResult.Success(nextAfter(client, all, currentBookId, count))
     }
 
     /** Read Listの並び順でcurrentの次を解決。 */
@@ -62,21 +66,23 @@ class NextBookResolverImpl(
         client: KomgaClient,
         readListId: String,
         currentBookId: String,
-    ): KomgaResult<NextBook?> =
+        count: Int,
+    ): KomgaResult<List<NextBook>> =
         when (val result = client.listReadListBooks(readListId)) {
             is KomgaResult.Failure -> result
-            is KomgaResult.Success -> KomgaResult.Success(nextAfter(client, result.value, currentBookId))
+            is KomgaResult.Success -> KomgaResult.Success(nextAfter(client, result.value, currentBookId, count))
         }
 
-    /** books中のcurrentの次のBookを[NextBook]へ。current不在・末尾ならnull。 */
+    /** books中のcurrentに続くBookを[NextBook]へ。current不在・末尾なら空。 */
     private suspend fun nextAfter(
         client: KomgaClient,
         books: List<BookDto>,
         currentBookId: String,
-    ): NextBook? {
+        count: Int,
+    ): List<NextBook> {
         val idx = books.indexOfFirst { it.id == currentBookId }
-        if (idx < 0 || idx >= books.lastIndex) return null
-        return toNextBook(client, books[idx + 1])
+        if (idx < 0) return emptyList()
+        return books.drop(idx + 1).take(count).mapNotNull { toNextBook(client, it) }
     }
 
     /** dto.media.pagesCount優先、欠落時はgetBookでフォールバック。いずれも不明ならnull(次冊なし扱い)。 */

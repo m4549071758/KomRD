@@ -39,7 +39,7 @@ class PrefetchControllerImplTest {
             val store = FakePrefetchStore()
             val ctrl = controller(this, fetcher, store, parallelism = 2)
 
-            ctrl.start(server(), book("b1", (1..5).toList()), currentPageNumber = 1, nextBook = null)
+            ctrl.start(server(), book("b1", (1..5).toList()), currentPageNumber = 1, nextBooks = emptyList())
             advanceUntilIdle() // 2ワーカーがgateで待機
 
             assertEquals(2, fetcher.maxConcurrent.get())
@@ -60,7 +60,7 @@ class PrefetchControllerImplTest {
             store.prepopulate("s1", "b1", 2) // page2はキャッシュ済
             val ctrl = controller(this, fetcher, store, parallelism = 1)
 
-            ctrl.start(server(), book("b1", listOf(1, 2, 3)), currentPageNumber = 1, nextBook = null)
+            ctrl.start(server(), book("b1", listOf(1, 2, 3)), currentPageNumber = 1, nextBooks = emptyList())
             advanceUntilIdle()
             ctrl.stop()
 
@@ -76,7 +76,7 @@ class PrefetchControllerImplTest {
             val store = FakePrefetchStore()
             val ctrl = controller(this, fetcher, store, parallelism = 1)
 
-            ctrl.start(server(), book("b1", listOf(1, 2, 3, 4)), currentPageNumber = 1, nextBook = null)
+            ctrl.start(server(), book("b1", listOf(1, 2, 3, 4)), currentPageNumber = 1, nextBooks = emptyList())
             advanceUntilIdle() // 1ワーカーがpage1でgate待機
 
             // スライダージャンプ想定のDemand Fetch(page9=Window外へジャンプ)
@@ -100,7 +100,7 @@ class PrefetchControllerImplTest {
             val store = FakePrefetchStore()
             val ctrl = controller(this, fetcher, store, parallelism = 2)
 
-            ctrl.start(server(), book("b1", (1..10).toList()), currentPageNumber = 2, nextBook = null)
+            ctrl.start(server(), book("b1", (1..10).toList()), currentPageNumber = 2, nextBooks = emptyList())
             advanceUntilIdle() // 2ワーカーがpage2,3でgate待機(残り4..10はchannel)
 
             ctrl.onPageChanged(8) // 再センタリング: channelをdrain→新Window 8,9,10
@@ -120,7 +120,7 @@ class PrefetchControllerImplTest {
             val store = FakePrefetchStore()
             val ctrl = controller(this, fetcher, store, parallelism = 2)
 
-            ctrl.start(server(), book("b1", (1..6).toList()), currentPageNumber = 1, nextBook = null)
+            ctrl.start(server(), book("b1", (1..6).toList()), currentPageNumber = 1, nextBooks = emptyList())
             advanceUntilIdle() // page1,2が取得中
             ctrl.onPageChanged(2)
             advanceUntilIdle()
@@ -140,7 +140,7 @@ class PrefetchControllerImplTest {
             val store = FakePrefetchStore()
             val ctrl = controller(this, fetcher, store, parallelism = 2)
 
-            ctrl.start(server(), book("b1", (1..10).toList()), currentPageNumber = 1, nextBook = null)
+            ctrl.start(server(), book("b1", (1..10).toList()), currentPageNumber = 1, nextBooks = emptyList())
             testScheduler.advanceTimeBy(50) // page1,2が取得中
             ctrl.onPageChanged(8) // 新Window=8,9,10
             testScheduler.advanceTimeBy(100) // 旧page1,2が完了し8,9が取得中
@@ -161,7 +161,7 @@ class PrefetchControllerImplTest {
                 }
             val ctrl = controller(this, fetcher, store, parallelism = 1)
 
-            ctrl.start(server(), book("b1", listOf(1, 2)), currentPageNumber = 1, nextBook = null)
+            ctrl.start(server(), book("b1", listOf(1, 2)), currentPageNumber = 1, nextBooks = emptyList())
             advanceUntilIdle()
 
             assertTrue("保存失敗後も次ページの先読みを続ける", store.isCached("s1", "b1", 2))
@@ -184,7 +184,7 @@ class PrefetchControllerImplTest {
                     backoff = BackoffConfig(baseMillis = 100, maxAttempts = 1),
                 )
 
-            ctrl.start(server(), book("b1", listOf(1)), currentPageNumber = 1, nextBook = null)
+            ctrl.start(server(), book("b1", listOf(1)), currentPageNumber = 1, nextBooks = emptyList())
             testScheduler.advanceTimeBy(50) // 1回目が失敗しバックオフ中
             ctrl.pause()
             advanceUntilIdle()
@@ -211,7 +211,7 @@ class PrefetchControllerImplTest {
                     backoff = BackoffConfig(baseMillis = 100, maxAttempts = 5),
                 )
 
-            ctrl.start(server(), book("b1", listOf(1, 2, 3)), currentPageNumber = 1, nextBook = null)
+            ctrl.start(server(), book("b1", listOf(1, 2, 3)), currentPageNumber = 1, nextBooks = emptyList())
             advanceUntilIdle() // 仮想時間でバックオフdelay(100ms,200ms)を進めて再試行
             ctrl.stop()
 
@@ -234,7 +234,7 @@ class PrefetchControllerImplTest {
                     backoff = BackoffConfig(baseMillis = 100, maxAttempts = 5),
                 )
 
-            ctrl.start(server(), book("b1", listOf(1, 2, 3)), currentPageNumber = 1, nextBook = null)
+            ctrl.start(server(), book("b1", listOf(1, 2, 3)), currentPageNumber = 1, nextBooks = emptyList())
             advanceUntilIdle()
             ctrl.stop()
 
@@ -250,7 +250,7 @@ class PrefetchControllerImplTest {
             val store = FakePrefetchStore()
             val ctrl = controller(this, fetcher, store, parallelism = 1)
 
-            ctrl.start(server(), book("b1", listOf(1, 2, 3)), currentPageNumber = 1, nextBook = null)
+            ctrl.start(server(), book("b1", listOf(1, 2, 3)), currentPageNumber = 1, nextBooks = emptyList())
             ctrl.pause()
             advanceUntilIdle()
 
@@ -272,7 +272,7 @@ class PrefetchControllerImplTest {
             val config = PrefetchEvictionConfig(retentionDays = 3, maxBytes = 0)
             val ctrl = controller(this, fetcher, store, parallelism = 1, evictionConfig = config)
 
-            ctrl.start(server(), book("b1", listOf(1, 2, 3, 4, 5)), currentPageNumber = 1, nextBook = null)
+            ctrl.start(server(), book("b1", listOf(1, 2, 3, 4, 5)), currentPageNumber = 1, nextBooks = emptyList())
             advanceUntilIdle()
             ctrl.stop()
 
@@ -295,7 +295,7 @@ class PrefetchControllerImplTest {
                 server(),
                 book("b1", listOf(1, 2, 3), mediaProfile = BookMediaProfile.PDF),
                 currentPageNumber = 1,
-                nextBook = null,
+                nextBooks = emptyList(),
             )
             advanceUntilIdle()
             ctrl.stop()
@@ -323,7 +323,7 @@ class PrefetchControllerImplTest {
                 server(),
                 book("b1", listOf(1, 2), mediaProfile = BookMediaProfile.IMAGE),
                 currentPageNumber = 1,
-                nextBook = null,
+                nextBooks = emptyList(),
             )
             advanceUntilIdle()
             ctrl.stop()
@@ -415,7 +415,8 @@ class PrefetchControllerImplTest {
                 )
 
             // EPUBはpages空・mediaProfile=EPUB。currentPageNumberは0-based章インデックス(0=ch1)。
-            ctrl.start(server(), book("b1", emptyList(), BookMediaProfile.EPUB), currentPageNumber = 0, nextBook = null)
+            val book = book("b1", emptyList(), BookMediaProfile.EPUB)
+            ctrl.start(server(), book, currentPageNumber = 0, nextBooks = emptyList())
             advanceUntilIdle()
             ctrl.stop()
 
@@ -452,7 +453,8 @@ class PrefetchControllerImplTest {
                     resourceFetcher = resourceFetcher,
                 )
 
-            ctrl.start(server(), book("b1", emptyList(), BookMediaProfile.EPUB), currentPageNumber = 0, nextBook = null)
+            val book = book("b1", emptyList(), BookMediaProfile.EPUB)
+            ctrl.start(server(), book, currentPageNumber = 0, nextBooks = emptyList())
             advanceUntilIdle()
             ctrl.stop()
 

@@ -770,7 +770,7 @@ internal class FakePrefetchController(
         server: Server,
         currentBook: BookDetail,
         currentPageNumber: Int,
-        nextBook: dev.komrd.core.model.NextBook?,
+        nextBooks: List<dev.komrd.core.model.NextBook>,
     ) {
         boundServerId = server.id
         boundBookId = currentBook.id
@@ -818,9 +818,10 @@ private class FakeNextBookResolver(
         server: Server,
         currentBookId: String,
         context: dev.komrd.core.model.ReadingContext,
-    ): KomgaResult<dev.komrd.core.model.NextBook?> {
+        count: Int,
+    ): KomgaResult<List<dev.komrd.core.model.NextBook>> {
         delay(delayMillis)
-        return KomgaResult.Success(null)
+        return KomgaResult.Success(emptyList())
     }
 }
 

@@ -68,7 +68,6 @@ class PrefetchWorkerFactoryTest {
             FakePrefetchContextStore(),
             FakeServerRepository(mapOf()),
             FakeReaderRepository(bookDetailSuccess()),
-            FakeNextBookResolver(KomgaResult.Success(null)),
             FakePrefetchController(),
         )
 

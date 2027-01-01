@@ -15,7 +15,7 @@ interface PrefetchSettingsStore {
     /** 先読みON/OFF（既定: ON）。OFFならPrefetch Controllerを起動しない。 */
     val enabled: Flow<Boolean>
 
-    /** 先読みブック数（既定: 1冊）。0=現在Bookのみ、1以上=次N冊も含む（現状は0 or 1）。 */
+    /** 先読みブック数（既定: 1冊）。0=現在Bookのみ、1以上=次N冊も含む。 */
     val nextBooks: Flow<Int>
     val parallelism: Flow<Int>
     val retentionDays: Flow<Int>

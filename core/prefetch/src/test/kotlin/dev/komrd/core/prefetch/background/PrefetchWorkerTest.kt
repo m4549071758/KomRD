@@ -11,7 +11,6 @@ import dev.komrd.core.common.result.KomgaResult
 import dev.komrd.core.model.AuthMethod
 import dev.komrd.core.model.BookDetail
 import dev.komrd.core.model.BookPage
-import dev.komrd.core.model.NextBook
 import dev.komrd.core.model.Server
 import dev.komrd.core.prefetch.FakePrefetchController
 import dev.komrd.core.prefetch.PrefetchContext
@@ -83,7 +82,6 @@ class PrefetchWorkerTest {
                     FakePrefetchContextStore(initial = null), // 文脈無し → restore失敗
                     FakeServerRepository(mapOf()),
                     FakeReaderRepository(KomgaResult.Success(book())),
-                    FakeNextBookResolver(KomgaResult.Success(null)),
                     controller,
                 )
             val worker = TestablePrefetchWorker(context, workerParams, controller, restorer, notifier)
@@ -104,13 +102,12 @@ class PrefetchWorkerTest {
     fun doWork_restoreSucceedsThenRunningToIdle_returnsSuccessWithProgressNotification() =
         runTest {
             val controller = FakePrefetchController(PrefetchState.Idle)
-            val ctxStore = FakePrefetchContextStore(PrefetchContext("s1", "b1", 3, null, null))
+            val ctxStore = FakePrefetchContextStore(PrefetchContext("s1", "b1", 3, emptyList()))
             val restorer =
                 PrefetchRestorer(
                     ctxStore,
                     FakeServerRepository(mapOf("s1" to server)),
                     FakeReaderRepository(KomgaResult.Success(book())),
-                    FakeNextBookResolver(KomgaResult.Success(NextBook("b2", 20))),
                     controller,
                 )
             val worker = TestablePrefetchWorker(context, workerParams, controller, restorer, notifier)
@@ -154,7 +151,6 @@ class PrefetchWorkerTest {
                     FakePrefetchContextStore(initial = null),
                     FakeServerRepository(mapOf()),
                     FakeReaderRepository(KomgaResult.Success(book())),
-                    FakeNextBookResolver(KomgaResult.Success(null)),
                     controller,
                 )
             val worker = TestablePrefetchWorker(context, workerParams, controller, restorer, notifier)

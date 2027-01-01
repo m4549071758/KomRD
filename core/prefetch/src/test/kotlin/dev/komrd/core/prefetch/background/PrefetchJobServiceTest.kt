@@ -3,7 +3,6 @@ package dev.komrd.core.prefetch.background
 import android.app.job.JobParameters
 import dev.komrd.core.common.result.KomgaResult
 import dev.komrd.core.model.BookDetail
-import dev.komrd.core.model.NextBook
 import dev.komrd.core.prefetch.FakePrefetchController
 import dev.komrd.core.prefetch.PrefetchState
 import org.junit.After
@@ -50,7 +49,6 @@ class PrefetchJobServiceTest {
                 FakeReaderRepository(
                     KomgaResult.Success(BookDetail("b1", serverId = "s1", name = "b1", pages = emptyList())),
                 ),
-                FakeNextBookResolver(KomgaResult.Success(NextBook("b2", 20))),
                 controller,
             )
         service = Robolectric.buildService(TestablePrefetchJobService::class.java).get()

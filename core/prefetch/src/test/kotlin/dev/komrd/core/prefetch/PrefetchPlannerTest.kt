@@ -17,7 +17,7 @@ class PrefetchPlannerTest {
     fun plan_midBook_noNext_returnsOnlyCurrentRemainder() {
         val book = book("b1", pages = listOf(1, 2, 3, 4, 5))
 
-        val targets = PrefetchPlanner.plan(book, currentPageNumber = 3, nextBook = null)
+        val targets = PrefetchPlanner.plan(book, currentPageNumber = 3, nextBooks = emptyList())
 
         assertEquals(
             listOf(t("b1", 3), t("b1", 4), t("b1", 5)),
@@ -30,7 +30,7 @@ class PrefetchPlannerTest {
         val book = book("b1", pages = listOf(1, 2, 3))
         val next = NextBook("b2", pagesCount = 4)
 
-        val targets = PrefetchPlanner.plan(book, currentPageNumber = 3, nextBook = next)
+        val targets = PrefetchPlanner.plan(book, currentPageNumber = 3, nextBooks = listOf(next))
 
         assertEquals(
             listOf(t("b1", 3), t("b2", 1), t("b2", 2), t("b2", 3), t("b2", 4)),
@@ -42,7 +42,7 @@ class PrefetchPlannerTest {
     fun plan_contextEnd_noNext_returnsOnlyCurrentRemainder() {
         val book = book("b1", pages = listOf(1, 2, 3))
 
-        val targets = PrefetchPlanner.plan(book, currentPageNumber = 2, nextBook = null)
+        val targets = PrefetchPlanner.plan(book, currentPageNumber = 2, nextBooks = emptyList())
 
         assertEquals(listOf(t("b1", 2), t("b1", 3)), targets)
     }
@@ -52,7 +52,7 @@ class PrefetchPlannerTest {
         val book = book("b1", pages = emptyList())
         val next = NextBook("b2", pagesCount = 2)
 
-        val targets = PrefetchPlanner.plan(book, currentPageNumber = 1, nextBook = next)
+        val targets = PrefetchPlanner.plan(book, currentPageNumber = 1, nextBooks = listOf(next))
 
         assertEquals(listOf(t("b2", 1), t("b2", 2)), targets)
     }
@@ -63,7 +63,7 @@ class PrefetchPlannerTest {
         val next = NextBook("b2", pagesCount = 1)
 
         // 存在しないページ番号を渡す→先頭から(異常時の安全フォールバック)。
-        val targets = PrefetchPlanner.plan(book, currentPageNumber = 99, nextBook = next)
+        val targets = PrefetchPlanner.plan(book, currentPageNumber = 99, nextBooks = listOf(next))
 
         assertEquals(
             listOf(t("b1", 1), t("b1", 2), t("b1", 3), t("b2", 1)),
@@ -72,11 +72,23 @@ class PrefetchPlannerTest {
     }
 
     @Test
+    fun plan_multipleNextBooks_appendsInReadingOrder() {
+        val next = listOf(NextBook("b2", pagesCount = 2), NextBook("b3", pagesCount = 1))
+
+        val targets = PrefetchPlanner.plan(book("b1", listOf(1)), currentPageNumber = 1, nextBooks = next)
+
+        assertEquals(
+            listOf("b1" to 1, "b2" to 1, "b2" to 2, "b3" to 1),
+            targets.map { it.bookId to it.pageNumber },
+        )
+    }
+
+    @Test
     fun plan_nextBookZeroPages_omitsNextTargets() {
         val book = book("b1", pages = listOf(1, 2))
         val next = NextBook("b2", pagesCount = 0)
 
-        val targets = PrefetchPlanner.plan(book, currentPageNumber = 1, nextBook = next)
+        val targets = PrefetchPlanner.plan(book, currentPageNumber = 1, nextBooks = listOf(next))
 
         assertEquals(listOf(t("b1", 1), t("b1", 2)), targets)
     }
@@ -86,7 +98,7 @@ class PrefetchPlannerTest {
         // Komgaは通常1..N連続だが、page.numberを実値として扱うことを確認。
         val book = book("b1", pages = listOf(10, 11, 12))
 
-        val targets = PrefetchPlanner.plan(book, currentPageNumber = 11, nextBook = null)
+        val targets = PrefetchPlanner.plan(book, currentPageNumber = 11, nextBooks = emptyList())
 
         assertEquals(listOf(t("b1", 11), t("b1", 12)), targets)
     }
@@ -95,7 +107,7 @@ class PrefetchPlannerTest {
     fun plan_pdfBook_usesJpegVariant() {
         val book = book("b1", pages = listOf(1, 2), mediaProfile = BookMediaProfile.PDF)
 
-        val targets = PrefetchPlanner.plan(book, currentPageNumber = 1, nextBook = null)
+        val targets = PrefetchPlanner.plan(book, currentPageNumber = 1, nextBooks = emptyList())
 
         assertTrue("PDFはjpeg variant", targets.all { it.variant == PrefetchStore.VARIANT_JPEG })
         assertTrue("画像系はPAGE resourceKind", targets.all { it.resourceKind == PrefetchStore.RESOURCE_KIND_PAGE })
@@ -105,7 +117,7 @@ class PrefetchPlannerTest {
     fun plan_imageBook_usesFullVariant() {
         val book = book("b1", pages = listOf(1, 2), mediaProfile = BookMediaProfile.IMAGE)
 
-        val targets = PrefetchPlanner.plan(book, currentPageNumber = 1, nextBook = null)
+        val targets = PrefetchPlanner.plan(book, currentPageNumber = 1, nextBooks = emptyList())
 
         assertTrue("画像系はfull variant", targets.all { it.variant == PrefetchStore.VARIANT_FULL })
     }

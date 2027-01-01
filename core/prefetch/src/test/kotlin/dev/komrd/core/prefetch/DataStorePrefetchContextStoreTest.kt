@@ -1,5 +1,6 @@
 package dev.komrd.core.prefetch
 
+import dev.komrd.core.model.NextBook
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
@@ -32,47 +33,44 @@ class DataStorePrefetchContextStoreTest {
     fun save_then_read_returnsContext() =
         runTest {
             val store = DataStorePrefetchContextStore(RuntimeEnvironment.getApplication())
-            store.save(PrefetchContext("s1", "b1", 5, "b2", 30))
+            store.save(PrefetchContext("s1", "b1", 5, listOf(NextBook("b2", 30), NextBook("b3", 8))))
             val ctx = store.prefetchContext.first()
             assertEquals("s1", ctx?.serverId)
             assertEquals("b1", ctx?.bookId)
             assertEquals(5, ctx?.currentPage)
-            assertEquals("b2", ctx?.nextBookId)
-            assertEquals(30, ctx?.nextBookPagesCount)
+            assertEquals(listOf(NextBook("b2", 30), NextBook("b3", 8)), ctx?.nextBooks)
         }
 
     @Test
     fun save_withoutNextBook_preservesNullOptionals() =
         runTest {
             val store = DataStorePrefetchContextStore(RuntimeEnvironment.getApplication())
-            store.save(PrefetchContext("s1", "b1", 0, null, null))
+            store.save(PrefetchContext("s1", "b1", 0, emptyList()))
             val ctx = store.prefetchContext.first()
             assertEquals("s1", ctx?.serverId)
             assertEquals("b1", ctx?.bookId)
             assertEquals(0, ctx?.currentPage)
-            assertNull(ctx?.nextBookId)
-            assertNull(ctx?.nextBookPagesCount)
+            assertEquals(emptyList<NextBook>(), ctx?.nextBooks)
         }
 
     @Test
     fun save_overwritesPreviousContext() =
         runTest {
             val store = DataStorePrefetchContextStore(RuntimeEnvironment.getApplication())
-            store.save(PrefetchContext("s1", "b1", 5, "b2", 30))
-            store.save(PrefetchContext("s2", "b3", 12, null, null))
+            store.save(PrefetchContext("s1", "b1", 5, listOf(NextBook("b2", 30), NextBook("b3", 8))))
+            store.save(PrefetchContext("s2", "b3", 12, emptyList()))
             val ctx = store.prefetchContext.first()
             assertEquals("s2", ctx?.serverId)
             assertEquals("b3", ctx?.bookId)
             assertEquals(12, ctx?.currentPage)
-            assertNull(ctx?.nextBookId)
-            assertNull(ctx?.nextBookPagesCount)
+            assertEquals(emptyList<NextBook>(), ctx?.nextBooks)
         }
 
     @Test
     fun clear_removesContext() =
         runTest {
             val store = DataStorePrefetchContextStore(RuntimeEnvironment.getApplication())
-            store.save(PrefetchContext("s1", "b1", 5, "b2", 30))
+            store.save(PrefetchContext("s1", "b1", 5, listOf(NextBook("b2", 30), NextBook("b3", 8))))
             store.clear()
             assertNull(store.prefetchContext.first())
         }

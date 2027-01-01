@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import dev.komrd.core.model.NextBook
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -14,8 +15,7 @@ data class PrefetchContext(
     val serverId: String,
     val bookId: String,
     val currentPage: Int,
-    val nextBookId: String?,
-    val nextBookPagesCount: Int?,
+    val nextBooks: List<NextBook>,
 )
 
 /**
@@ -43,8 +43,7 @@ class DataStorePrefetchContextStore(
                 serverId = serverId,
                 bookId = bookId,
                 currentPage = prefs[KEY_CURRENT_PAGE] ?: 0,
-                nextBookId = prefs[KEY_NEXT_BOOK_ID],
-                nextBookPagesCount = prefs[KEY_NEXT_BOOK_PAGES_COUNT],
+                nextBooks = decodeNextBooks(prefs[KEY_NEXT_BOOKS].orEmpty()),
             )
         }
 
@@ -53,16 +52,7 @@ class DataStorePrefetchContextStore(
             prefs[KEY_SERVER_ID] = ctx.serverId
             prefs[KEY_BOOK_ID] = ctx.bookId
             prefs[KEY_CURRENT_PAGE] = ctx.currentPage
-            if (ctx.nextBookId != null) {
-                prefs[KEY_NEXT_BOOK_ID] = ctx.nextBookId
-            } else {
-                prefs.remove(KEY_NEXT_BOOK_ID)
-            }
-            if (ctx.nextBookPagesCount != null) {
-                prefs[KEY_NEXT_BOOK_PAGES_COUNT] = ctx.nextBookPagesCount
-            } else {
-                prefs.remove(KEY_NEXT_BOOK_PAGES_COUNT)
-            }
+            prefs[KEY_NEXT_BOOKS] = encodeNextBooks(ctx.nextBooks)
         }
     }
 
@@ -74,7 +64,17 @@ class DataStorePrefetchContextStore(
         private val KEY_SERVER_ID = stringPreferencesKey("server_id")
         private val KEY_BOOK_ID = stringPreferencesKey("book_id")
         private val KEY_CURRENT_PAGE = intPreferencesKey("current_page")
-        private val KEY_NEXT_BOOK_ID = stringPreferencesKey("next_book_id")
-        private val KEY_NEXT_BOOK_PAGES_COUNT = intPreferencesKey("next_book_pages_count")
+        private val KEY_NEXT_BOOKS = stringPreferencesKey("next_books")
+
+        /** 1行1冊の`pagesCount:bookId`。 */
+        private fun encodeNextBooks(books: List<NextBook>): String {
+            val lines = books.map { "${it.pagesCount}:${it.bookId}" }
+            return lines.joinToString("\n")
+        }
+
+        private fun decodeNextBooks(value: String): List<NextBook> =
+            value.lines().filter { it.isNotEmpty() }.map { line ->
+                NextBook(bookId = line.substringAfter(':'), pagesCount = line.substringBefore(':').toInt())
+            }
     }
 }

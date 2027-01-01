@@ -12,7 +12,7 @@ object PrefetchPlanner {
     fun plan(
         currentBook: BookDetail,
         currentPageNumber: Int,
-        nextBook: NextBook?,
+        nextBooks: List<NextBook>,
     ): List<PrefetchTarget> {
         val variant = variantFor(currentBook.mediaProfile)
         val targets = mutableListOf<PrefetchTarget>()
@@ -25,8 +25,8 @@ object PrefetchPlanner {
             targets += imageTarget(currentBook.id, page.number, variant)
         }
 
-        // 次Book: 先頭〜末尾(1..pagesCount)。pagesCount<=0なら取得対象なし。
-        if (nextBook != null && nextBook.pagesCount > 0) {
+        // 次Book以降: 読む順に先頭〜末尾(1..pagesCount)。pagesCount<=0なら取得対象なし。
+        for (nextBook in nextBooks) {
             for (pageNumber in 1..nextBook.pagesCount) {
                 targets += imageTarget(nextBook.bookId, pageNumber, variant)
             }

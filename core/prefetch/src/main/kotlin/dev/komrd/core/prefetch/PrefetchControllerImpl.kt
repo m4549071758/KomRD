@@ -55,7 +55,7 @@ class PrefetchControllerImpl(
     private class Session(
         val server: Server,
         val book: BookDetail,
-        val nextBook: NextBook?,
+        val nextBooks: List<NextBook>,
         @Volatile var pageNumber: Int,
     ) {
         // 次冊(NextBook)の媒体プロファイルは未携帯のため現Book基準の近似とする(クロス媒体Seriesは稀)。
@@ -92,12 +92,12 @@ class PrefetchControllerImpl(
         server: Server,
         currentBook: BookDetail,
         currentPageNumber: Int,
-        nextBook: NextBook?,
+        nextBooks: List<NextBook>,
     ) {
         // 並列数・破棄予算を設定Flowから最新取得（M4: Singleton化してもセッション開始時に設定変更を反映）。
         val parallelism = parallelismFlow.first().coerceAtLeast(1)
         evictionConfig = evictionConfigFlow.first()
-        val started = Session(server, currentBook, nextBook, currentPageNumber)
+        val started = Session(server, currentBook, nextBooks, currentPageNumber)
         synchronized(lock) {
             stop()
             session = started
@@ -190,7 +190,8 @@ class PrefetchControllerImpl(
                 ?.readingOrder
                 ?.getOrNull(page)
                 ?.href
-        return ProtectedWindow(session.server.id, session.book.id, page, session.nextBook?.bookId, page, chapterHref)
+        val nextBookIds = session.nextBooks.mapTo(mutableSetOf()) { it.bookId }
+        return ProtectedWindow(session.server.id, session.book.id, page, nextBookIds, page, chapterHref)
     }
 
     /** 未着手targetをChannelから取り出す。[lock]保持中に呼ぶ。 */
@@ -242,7 +243,7 @@ class PrefetchControllerImpl(
                 PrefetchPlanner.planEpub(session.book.id, manifest, page, nextBookManifests = null)
             }
         } else {
-            PrefetchPlanner.plan(session.book, page, session.nextBook)
+            PrefetchPlanner.plan(session.book, page, session.nextBooks)
         }
 
     /** [lock]保持中に呼ぶ。停止・差し替え済みSessionの状態は公開しない。 */
