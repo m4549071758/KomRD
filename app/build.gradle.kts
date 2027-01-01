@@ -2,6 +2,7 @@ plugins {
     id("dev.komrd.android.application")
     id("dev.komrd.android.compose")
     id("dev.komrd.android.hilt")
+    id("dev.komrd.android.screenshot")
     alias(libs.plugins.kotlin.serialization)
 }
 
@@ -28,12 +29,10 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
-    implementation(libs.androidx.lifecycle.process)
     implementation(libs.androidx.navigation.compose)
     implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.androidx.hilt.navigation.compose)
     implementation(platform(libs.androidx.compose.bom))
-    implementation(libs.androidx.compose.material.icons.core)
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.paging.compose)

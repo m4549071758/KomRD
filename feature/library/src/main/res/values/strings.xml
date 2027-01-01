@@ -2,13 +2,16 @@
 <resources>
 
     <!-- Book detail -->
-    <string name="book_detail_back_content_description">Back</string>
     <string name="book_detail_format_label">Format</string>
-    <string name="book_detail_pages_suffix">pages</string>
+    <plurals name="book_detail_pages">
+        <item quantity="one">%d page</item>
+        <item quantity="other">%d pages</item>
+    </plurals>
+    <string name="book_detail_server_not_found">Server not found</string>
+    <string name="book_detail_load_error">Failed to load book details</string>
     <string name="book_detail_read_button">Read</string>
 
     <!-- Collection detail -->
-    <string name="cd_back">Back</string>
     <string name="collection_detail_default_title">Collection</string>
 
     <!-- Library browser drawer -->
@@ -42,12 +45,10 @@
     <string name="read_status_read">Read</string>
 
     <!-- Reading list detail -->
-    <string name="readlist_back_button_content_description">Back</string>
     <string name="readlist_default_title">Reading list</string>
     <string name="readlist_empty_message">No books</string>
 
     <!-- Series detail -->
-    <string name="series_detail_back_button_content_description">Back</string>
     <string name="series_detail_fallback_title">Series</string>
     <string name="series_detail_empty_message">No books</string>
 

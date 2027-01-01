@@ -2,6 +2,7 @@ plugins {
     id("dev.komrd.android.library")
     id("dev.komrd.android.compose")
     id("dev.komrd.android.hilt")
+    id("dev.komrd.android.screenshot")
 }
 
 android {
@@ -19,4 +20,6 @@ dependencies {
     implementation(libs.androidx.hilt.navigation.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
+
+    testImplementation(libs.junit)
 }

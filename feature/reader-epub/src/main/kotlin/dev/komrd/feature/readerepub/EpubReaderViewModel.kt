@@ -1,5 +1,6 @@
 package dev.komrd.feature.readerepub
 
+import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -32,7 +33,7 @@ sealed interface EpubReaderUiState {
     data object Loading : EpubReaderUiState
 
     data class Error(
-        val message: String,
+        @StringRes val message: Int,
     ) : EpubReaderUiState
 
     data class Ready(
@@ -211,7 +212,7 @@ class EpubReaderViewModel
                 viewModelScope.launch {
                     val server = serverRepository.byId(serverId)
                     if (server == null) {
-                        uiStateFlow.value = EpubReaderUiState.Error("Server $serverId not found")
+                        uiStateFlow.value = EpubReaderUiState.Error(R.string.reader_epub_error_generic)
                         return@launch
                     }
                     loadedServer = server
@@ -337,12 +338,13 @@ class EpubReaderViewModel
                 mediaProfile = dev.komrd.core.model.BookMediaProfile.EPUB,
             )
 
-        private fun messageFor(error: KomgaError): String =
+        @StringRes
+        private fun messageFor(error: KomgaError): Int =
             when (error) {
-                is KomgaError.Unauthorized -> "認証に失敗しました"
-                is KomgaError.UntrustedCertificate -> "サーバ証明書が信頼できません"
-                is KomgaError.Network -> "ネットワークに接続できません"
-                else -> "読み込みに失敗しました"
+                is KomgaError.Unauthorized -> R.string.reader_epub_error_unauthorized
+                is KomgaError.UntrustedCertificate -> R.string.reader_epub_error_untrusted_certificate
+                is KomgaError.Network -> R.string.reader_epub_error_network
+                else -> R.string.reader_epub_error_generic
             }
 
         override fun onCleared() {

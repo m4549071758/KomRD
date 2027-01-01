@@ -5,6 +5,7 @@
     <string name="bottom_nav_search">検索</string>
     <string name="bottom_nav_settings">設定</string>
     <string name="search_title">検索</string>
+    <string name="search_no_server">サーバが未登録です</string>
     <string name="search_add_server">サーバを追加</string>
     <string name="search_select_server">サーバ選択</string>
     <string name="search_query_placeholder">タイトル・著者で検索</string>

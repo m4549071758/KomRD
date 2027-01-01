@@ -10,9 +10,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -23,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import dev.komrd.core.designsystem.KomrdIcons
 import dev.komrd.core.designsystem.KomrdTheme
 import dev.komrd.core.designsystem.components.Button
 import dev.komrd.core.designsystem.components.ButtonVariant
@@ -30,12 +28,13 @@ import dev.komrd.core.designsystem.components.DropdownMenu
 import dev.komrd.core.designsystem.components.DropdownMenuItem
 import dev.komrd.core.designsystem.components.Icon
 import dev.komrd.core.designsystem.components.IconButton
+import dev.komrd.core.designsystem.components.LoadingIndicator
 import dev.komrd.core.designsystem.components.Scaffold
+import dev.komrd.core.designsystem.components.StatusMessage
 import dev.komrd.core.designsystem.components.Switch
 import dev.komrd.core.designsystem.components.Text
-import dev.komrd.core.designsystem.components.progressindicators.CircularProgressIndicator
 import dev.komrd.core.designsystem.components.textfield.OutlinedTextField
-import dev.komrd.core.designsystem.components.topbar.TopBar
+import dev.komrd.core.designsystem.components.topbar.ScreenTopBar
 import dev.komrd.core.model.UserAccount
 
 @Suppress("LongParameterList", "LongMethod")
@@ -57,40 +56,11 @@ fun ServerSettingsScreen(
     onKoboProxyChange: (Boolean) -> Unit,
 ) {
     Scaffold(
-        topBar = {
-            TopBar {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.server_back_button),
-                        )
-                    }
-                    Text(
-                        text = stringResource(R.string.server_settings_menu_item),
-                        style = KomrdTheme.typography.h3,
-                        modifier = Modifier.padding(start = 16.dp),
-                    )
-                }
-            }
-        },
+        topBar = { ScreenTopBar(title = stringResource(R.string.server_settings_menu_item), onBack = onBack) },
     ) { padding ->
         when (val s = state) {
-            is ServerSettingsUiState.Loading ->
-                Column(
-                    modifier = Modifier.fillMaxSize().padding(padding),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) { CircularProgressIndicator() }
-            is ServerSettingsUiState.Error ->
-                Column(
-                    modifier = Modifier.fillMaxSize().padding(padding),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) { Text(s.message, style = KomrdTheme.typography.body2) }
+            is ServerSettingsUiState.Loading -> LoadingIndicator(Modifier.padding(padding))
+            is ServerSettingsUiState.Error -> StatusMessage(s.message, Modifier.padding(padding))
             is ServerSettingsUiState.Content ->
                 ServerSettingsContent(
                     content = s,
@@ -358,7 +328,7 @@ private fun ThumbnailSizeSelector(
                 enabled = enabled,
             ) {
                 Icon(
-                    Icons.Default.ArrowDropDown,
+                    KomrdIcons.Expand,
                     contentDescription = stringResource(R.string.server_settings_thumbnail_size_select),
                 )
             }

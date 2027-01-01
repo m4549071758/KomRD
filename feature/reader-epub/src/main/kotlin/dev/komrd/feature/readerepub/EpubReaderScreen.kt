@@ -7,21 +7,23 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import dev.komrd.core.designsystem.KomrdIcons
 import dev.komrd.core.designsystem.KomrdTheme
 import dev.komrd.core.designsystem.components.Icon
 import dev.komrd.core.designsystem.components.IconButton
+import dev.komrd.core.designsystem.components.IconButtonVariant
+import dev.komrd.core.designsystem.components.LoadErrorMessage
+import dev.komrd.core.designsystem.components.LoadingIndicator
 import dev.komrd.core.designsystem.components.Scaffold
+import dev.komrd.core.designsystem.components.Slider
 import dev.komrd.core.designsystem.components.Text
-import dev.komrd.core.designsystem.components.topbar.TopBar
+import dev.komrd.core.designsystem.components.topbar.ScreenTopBar
 import dev.komrd.core.model.EpubHref
 import dev.komrd.core.model.EpubManifest
 import dev.komrd.core.model.Server
@@ -46,7 +48,7 @@ fun EpubReaderScreen(
             ?: "EPUB"
     Scaffold(
         modifier = modifier,
-        topBar = { EpubReaderTopBar(title = title, onBack = onBack) },
+        topBar = { ScreenTopBar(title = title, onBack = onBack) },
     ) { padding ->
         Box(modifier = Modifier.fillMaxSize().padding(padding)) {
             EpubReaderContent(
@@ -57,31 +59,6 @@ fun EpubReaderScreen(
                 onPrevChapter = onPrevChapter,
                 onNextChapter = onNextChapter,
                 onSelectChapter = onSelectChapter,
-            )
-        }
-    }
-}
-
-@Composable
-private fun EpubReaderTopBar(
-    title: String,
-    onBack: () -> Unit,
-) {
-    TopBar {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = onBack) {
-                Icon(
-                    Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = stringResource(R.string.reader_epub_nav_back),
-                )
-            }
-            Text(
-                text = title,
-                style = KomrdTheme.typography.body2,
-                modifier = Modifier.padding(start = 8.dp),
             )
         }
     }
@@ -99,46 +76,29 @@ private fun EpubReaderContent(
     onSelectChapter: (Int) -> Unit,
 ) {
     when (state) {
-        EpubReaderUiState.Loading ->
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(stringResource(R.string.reader_epub_loading), style = KomrdTheme.typography.body2)
-            }
-
-        is EpubReaderUiState.Error ->
-            Column(
-                modifier = Modifier.fillMaxSize().padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-            ) {
-                Text(state.message, style = KomrdTheme.typography.body2)
-                androidx.compose.foundation.layout
-                    .Spacer(Modifier.padding(16.dp))
-                dev.komrd.core.designsystem.components.Button(
-                    text = stringResource(R.string.reader_epub_retry),
-                    variant = dev.komrd.core.designsystem.components.ButtonVariant.Ghost,
-                    onClick = onRetry,
-                )
-            }
-
-        is EpubReaderUiState.Ready -> {
-            val ready = state
+        EpubReaderUiState.Loading -> LoadingIndicator()
+        is EpubReaderUiState.Error -> LoadErrorMessage(stringResource(state.message), onRetry)
+        is EpubReaderUiState.Ready ->
             if (server != null) {
-                EpubChapterWebView(
-                    server = server,
-                    state = ready,
-                    host = webViewHost,
-                    modifier = Modifier.fillMaxSize(),
-                )
-                EpubChapterNavOverlay(
-                    manifest = ready.manifest,
-                    chapterIndex = ready.currentChapterIndex,
-                    onPrev = onPrevChapter,
-                    onNext = onNextChapter,
-                    onSelect = onSelectChapter,
-                    prefetchState = ready.prefetchState,
-                )
+                Column(modifier = Modifier.fillMaxSize()) {
+                    EpubChapterWebView(
+                        server = server,
+                        state = state,
+                        host = webViewHost,
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                    )
+                    EpubChapterBar(
+                        chapterCount =
+                            state.manifest.readingOrder.size
+                                .coerceAtLeast(1),
+                        chapterIndex = state.currentChapterIndex,
+                        onPrev = onPrevChapter,
+                        onNext = onNextChapter,
+                        onSelect = onSelectChapter,
+                        prefetchState = state.prefetchState,
+                    )
+                }
             }
-        }
     }
 }
 
@@ -173,47 +133,31 @@ private fun chapterTitle(
     return chapter.title ?: tocEntry?.title ?: chapter.href
 }
 
+/** 章の移動。高さが変わると本文の位置がずれるため、先読みの表示は章番号と同じ行に出す。 */
 @Composable
-private fun EpubChapterNavOverlay(
-    manifest: EpubManifest,
+private fun EpubChapterBar(
+    chapterCount: Int,
     chapterIndex: Int,
     onPrev: () -> Unit,
     onNext: () -> Unit,
     onSelect: (Int) -> Unit,
     prefetchState: PrefetchState,
 ) {
-    val chapterCount = manifest.readingOrder.size.coerceAtLeast(1)
-    Box(
-        modifier = Modifier.fillMaxSize(),
-        contentAlignment = Alignment.BottomCenter,
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            IconButton(onClick = onPrev, enabled = chapterIndex > 0) {
-                Icon(
-                    Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = stringResource(R.string.reader_epub_chapter_previous),
-                )
-            }
-            androidx.compose.foundation.layout.Column(
-                modifier = Modifier.weight(1f),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                dev.komrd.core.designsystem.components.Slider(
-                    value = chapterIndex.toFloat(),
-                    onValueChange = { onSelect(it.toInt()) },
-                    valueRange = 0f..(chapterCount - 1).toFloat(),
-                )
-                Text(
-                    text = "${chapterIndex + 1} / $chapterCount",
-                    style = KomrdTheme.typography.label3,
-                )
+        IconButton(onClick = onPrev, variant = IconButtonVariant.Ghost, enabled = chapterIndex > 0) {
+            Icon(KomrdIcons.Back, contentDescription = stringResource(R.string.reader_epub_chapter_previous))
+        }
+        Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+            Slider(
+                value = chapterIndex.toFloat(),
+                onValueChange = { onSelect(it.toInt()) },
+                valueRange = 0f..(chapterCount - 1).toFloat(),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(text = "${chapterIndex + 1} / $chapterCount", style = KomrdTheme.typography.label3)
                 if (prefetchState is PrefetchState.Running) {
                     Text(
                         text =
@@ -223,15 +167,14 @@ private fun EpubChapterNavOverlay(
                                 prefetchState.total,
                             ),
                         style = KomrdTheme.typography.label3,
+                        color = KomrdTheme.colors.textSecondary,
+                        maxLines = 1,
                     )
                 }
             }
-            IconButton(onClick = onNext, enabled = chapterIndex < chapterCount - 1) {
-                Icon(
-                    Icons.AutoMirrored.Filled.ArrowForward,
-                    contentDescription = stringResource(R.string.reader_epub_chapter_next),
-                )
-            }
+        }
+        IconButton(onClick = onNext, variant = IconButtonVariant.Ghost, enabled = chapterIndex < chapterCount - 1) {
+            Icon(KomrdIcons.Forward, contentDescription = stringResource(R.string.reader_epub_chapter_next))
         }
     }
 }

@@ -1,5 +1,6 @@
 package dev.komrd.feature.library
 
+import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import coil3.ImageLoader
@@ -25,7 +26,7 @@ sealed interface BookDetailUiState {
     ) : BookDetailUiState
 
     data class Error(
-        val message: String,
+        @StringRes val message: Int,
     ) : BookDetailUiState
 }
 
@@ -40,24 +41,37 @@ class BookDetailViewModel
         private val _state = MutableStateFlow<BookDetailUiState>(BookDetailUiState.Loading)
         val state: StateFlow<BookDetailUiState> = _state.asStateFlow()
 
-        private var bound = false
+        private var target: Pair<String, String>? = null
 
         fun bind(
             serverId: String,
             bookId: String,
         ) {
-            if (bound) return
-            bound = true
+            if (target != null) return
+            target = serverId to bookId
+            load(serverId, bookId)
+        }
+
+        fun retry() {
+            target?.let { (serverId, bookId) -> load(serverId, bookId) }
+        }
+
+        private fun load(
+            serverId: String,
+            bookId: String,
+        ) {
+            _state.value = BookDetailUiState.Loading
             viewModelScope.launch {
                 val server = serverRepository.byId(serverId)
-                if (server == null) {
-                    _state.value = BookDetailUiState.Error("サーバが見つかりません")
-                    return@launch
-                }
-                when (val result = bookOverviewRepository.loadOverview(server, bookId)) {
-                    is KomgaResult.Success -> _state.value = BookDetailUiState.Success(result.value, server)
-                    is KomgaResult.Failure -> _state.value = BookDetailUiState.Error("ブック情報の取得に失敗しました")
-                }
+                _state.value =
+                    if (server == null) {
+                        BookDetailUiState.Error(R.string.book_detail_server_not_found)
+                    } else {
+                        when (val result = bookOverviewRepository.loadOverview(server, bookId)) {
+                            is KomgaResult.Success -> BookDetailUiState.Success(result.value, server)
+                            is KomgaResult.Failure -> BookDetailUiState.Error(R.string.book_detail_load_error)
+                        }
+                    }
             }
         }
 

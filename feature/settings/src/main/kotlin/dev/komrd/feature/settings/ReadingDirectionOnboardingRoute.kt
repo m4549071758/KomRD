@@ -1,7 +1,6 @@
 package dev.komrd.feature.settings
 
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,12 +14,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
-import dev.komrd.core.designsystem.KomrdTheme
 import dev.komrd.core.designsystem.components.Button
 import dev.komrd.core.designsystem.components.ButtonVariant
 import dev.komrd.core.designsystem.components.Scaffold
 import dev.komrd.core.designsystem.components.Text
-import dev.komrd.core.designsystem.components.topbar.TopBar
+import dev.komrd.core.designsystem.components.topbar.ScreenTopBar
 import dev.komrd.core.model.ReadingDirection
 
 @Suppress("LongMethod")
@@ -30,22 +28,7 @@ fun ReadingDirectionOnboardingRoute(
     viewModel: ReadingDirectionOnboardingViewModel = hiltViewModel(),
 ) {
     Scaffold(
-        topBar = {
-            TopBar {
-                Row(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = stringResource(R.string.reading_direction_onboarding_title),
-                        style = KomrdTheme.typography.h3,
-                    )
-                }
-            }
-        },
+        topBar = { ScreenTopBar(title = stringResource(R.string.reading_direction_onboarding_title)) },
     ) { padding ->
         Column(
             modifier =

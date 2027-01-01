@@ -22,6 +22,10 @@ object KomrdIcons {
     }
     val Menu by lazy { strokeIcon("Menu", "M4 7h16M4 12h16M4 17h16") }
     val Back by lazy { strokeIcon("Back", "M19 12H5M11 6l-6 6 6 6", autoMirror = true) }
+    val Forward by lazy { strokeIcon("Forward", "M5 12h14M13 6l6 6-6 6", autoMirror = true) }
+    val Add by lazy { strokeIcon("Add", "M12 5v14M5 12h14") }
+    val More by lazy { strokeIcon("More", "M12 5v.01M12 12v.01M12 19v.01") }
+    val Expand by lazy { strokeIcon("Expand", "M6 9l6 6 6-6") }
     val Check by lazy { strokeIcon("Check", "M5 12l5 5 9-10") }
     val Sort by lazy { strokeIcon("Sort", "M7 5v14M4 16l3 3 3-3M13 7h7M13 12h5M13 17h3") }
     val Filter by lazy { strokeIcon("Filter", "M4 6h16M7 12h10M10 18h4") }

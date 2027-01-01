@@ -2,6 +2,7 @@ plugins {
     id("dev.komrd.android.library")
     id("dev.komrd.android.compose")
     id("dev.komrd.android.hilt")
+    id("dev.komrd.android.screenshot")
 }
 
 android {
@@ -16,12 +17,8 @@ dependencies {
     implementation(project(":core:model"))
     implementation(project(":core:prefetch"))
     implementation(project(":core:sync"))
-    implementation(project(":core:network"))
-    implementation(platform(libs.okhttp.bom))
-    implementation(libs.okhttp.core)
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.foundation)
-    implementation(libs.androidx.compose.material.icons.core)
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.hilt.navigation.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
@@ -32,4 +29,5 @@ dependencies {
     testImplementation(libs.turbine)
     testImplementation(libs.robolectric)
     testImplementation(project(":core:cache"))
+    testImplementation(project(":core:network"))
 }

@@ -238,7 +238,7 @@ private fun NavGraphBuilder.epubReaderScreen(navController: NavHostController) {
 }
 
 @Composable
-private fun KomrdBottomBar(navController: NavHostController) {
+internal fun KomrdBottomBar(navController: NavHostController) {
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry?.destination
     NavigationBar {

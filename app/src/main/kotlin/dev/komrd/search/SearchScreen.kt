@@ -9,9 +9,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -27,23 +24,26 @@ import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItems
 import coil3.ImageLoader
 import dev.komrd.R
+import dev.komrd.core.designsystem.KomrdIcons
 import dev.komrd.core.designsystem.KomrdTheme
 import dev.komrd.core.designsystem.components.Button
 import dev.komrd.core.designsystem.components.ButtonVariant
 import dev.komrd.core.designsystem.components.DropdownMenu
-import dev.komrd.core.designsystem.components.DropdownMenuItem
 import dev.komrd.core.designsystem.components.Icon
+import dev.komrd.core.designsystem.components.LoadingIndicator
 import dev.komrd.core.designsystem.components.Scaffold
+import dev.komrd.core.designsystem.components.SelectableDropdownMenuItem
+import dev.komrd.core.designsystem.components.StatusMessage
 import dev.komrd.core.designsystem.components.Text
 import dev.komrd.core.designsystem.components.card.OutlinedCard
 import dev.komrd.core.designsystem.components.textfield.OutlinedTextField
-import dev.komrd.core.designsystem.components.topbar.TopBar
-import dev.komrd.core.designsystem.components.topbar.TopBarDefaults
+import dev.komrd.core.designsystem.components.topbar.ScreenTopBar
 import dev.komrd.core.model.Book
 import dev.komrd.core.model.Library
 import dev.komrd.core.model.Series
 import dev.komrd.core.model.Server
-import dev.komrd.feature.library.ThumbnailGrid
+import dev.komrd.feature.library.BookGrid
+import dev.komrd.feature.library.SeriesGrid
 
 @Composable
 fun SearchRoute(
@@ -55,56 +55,50 @@ fun SearchRoute(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val series = viewModel.seriesPaging.collectAsLazyPagingItems()
     val books = viewModel.booksPaging.collectAsLazyPagingItems()
-    val searchTitle = stringResource(R.string.search_title)
 
     Scaffold(
         topBar = {
-            TopBar(scrollBehavior = TopBarDefaults.pinnedScrollBehavior()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(text = searchTitle, style = KomrdTheme.typography.h3)
-                    if (state.servers.isNotEmpty()) {
-                        Spacer(modifier = Modifier.width(16.dp))
-                        ServerSelector(
-                            activeServerName = state.activeServer?.name,
-                            servers = state.servers,
-                            onSelect = viewModel::onSelectServer,
-                        )
-                    }
+            ScreenTopBar(title = stringResource(R.string.search_title)) {
+                if (state.servers.size > 1) {
+                    ServerSelector(
+                        activeServer = state.activeServer,
+                        servers = state.servers,
+                        onSelect = viewModel::onSelectServer,
+                    )
                 }
             }
         },
     ) { padding ->
-        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
-            if (state.servers.isEmpty()) {
-                Button(
-                    text = stringResource(R.string.search_add_server),
-                    variant = ButtonVariant.Primary,
-                    onClick = onAddServer,
-                    modifier = Modifier.align(Alignment.Center),
-                )
-            } else {
-                SearchContent(
-                    state = state,
-                    series = series,
-                    books = books,
-                    imageLoaderFor = viewModel::imageLoaderFor,
-                    onQueryChanged = viewModel::onQueryChanged,
-                    onTabSelected = viewModel::onTabSelected,
-                    onSelectLibrary = viewModel::onSelectLibrary,
-                    onOpenSeries = onOpenSeries,
-                    onOpenBook = onOpenBook,
-                )
-            }
+        val contentModifier = Modifier.fillMaxSize().padding(padding)
+        if (state.loading) {
+            LoadingIndicator(contentModifier)
+        } else if (state.servers.isEmpty()) {
+            StatusMessage(
+                message = stringResource(R.string.search_no_server),
+                actionLabel = stringResource(R.string.search_add_server),
+                onAction = onAddServer,
+                modifier = contentModifier,
+            )
+        } else {
+            SearchContent(
+                state = state,
+                series = series,
+                books = books,
+                imageLoaderFor = viewModel::imageLoaderFor,
+                onQueryChanged = viewModel::onQueryChanged,
+                onTabSelected = viewModel::onTabSelected,
+                onSelectLibrary = viewModel::onSelectLibrary,
+                onOpenSeries = onOpenSeries,
+                onOpenBook = onOpenBook,
+                modifier = contentModifier,
+            )
         }
     }
 }
 
 @Suppress("LongParameterList")
 @Composable
-private fun SearchContent(
+internal fun SearchContent(
     state: SearchUiState,
     series: LazyPagingItems<Series>,
     books: LazyPagingItems<Book>,
@@ -114,15 +108,17 @@ private fun SearchContent(
     onSelectLibrary: (String?) -> Unit,
     onOpenSeries: (Series) -> Unit,
     onOpenBook: (Book) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-        SearchControls(
-            state = state,
-            onQueryChanged = onQueryChanged,
-            onTabSelected = onTabSelected,
-            onSelectLibrary = onSelectLibrary,
-        )
-        Spacer(modifier = Modifier.height(12.dp))
+    Column(modifier = modifier) {
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+            SearchControls(
+                state = state,
+                onQueryChanged = onQueryChanged,
+                onTabSelected = onTabSelected,
+                onSelectLibrary = onSelectLibrary,
+            )
+        }
         SearchResults(
             state = state,
             series = series,
@@ -180,32 +176,24 @@ private fun SearchResults(
     onOpenBook: (Book) -> Unit,
 ) {
     if (state.query.isBlank()) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text(stringResource(R.string.search_empty_prompt), style = KomrdTheme.typography.body2)
-        }
+        StatusMessage(stringResource(R.string.search_empty_prompt))
         return
     }
     val activeServer = state.activeServer ?: return
     val imageLoader = imageLoaderFor(activeServer)
     when (state.selectedTab) {
         SearchTab.SERIES ->
-            ThumbnailGrid(
-                items = series,
+            SeriesGrid(
+                series = series,
                 imageLoader = imageLoader,
-                keyOf = { it.id },
-                thumbnailUrlOf = { it.thumbnailUrl },
-                labelOf = { it.name },
-                onClick = onOpenSeries,
+                onSeriesClick = onOpenSeries,
                 emptyMessage = stringResource(R.string.search_empty_series),
             )
         SearchTab.BOOKS ->
-            ThumbnailGrid(
-                items = books,
+            BookGrid(
+                books = books,
                 imageLoader = imageLoader,
-                keyOf = { it.id },
-                thumbnailUrlOf = { it.thumbnailUrl },
-                labelOf = { it.name },
-                onClick = onOpenBook,
+                onBookClick = onOpenBook,
                 emptyMessage = stringResource(R.string.search_empty_books),
             )
     }
@@ -232,12 +220,12 @@ private fun DropdownField(
         modifier = modifier.fillMaxWidth(),
         content = {
             Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                modifier = Modifier.fillMaxWidth().padding(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(label, style = KomrdTheme.typography.body1)
-                Icon(imageVector = Icons.Default.ArrowDropDown, contentDescription = null)
+                Icon(KomrdIcons.Expand, contentDescription = null)
             }
         },
     )
@@ -254,20 +242,15 @@ private fun LibraryFilterDropdown(
         libraries.find { it.id == selectedLibraryId }?.name
             ?: stringResource(R.string.search_filter_all_libraries)
     DropdownField(label = selectedLabel, onExpand = { expanded = true })
+    val options = listOf<Library?>(null) + libraries
     DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-        DropdownMenuItem(
-            text = { Text(stringResource(R.string.search_filter_all_libraries)) },
-            onClick = {
-                expanded = false
-                onSelect(null)
-            },
-        )
-        libraries.forEach { lib ->
-            DropdownMenuItem(
-                text = { Text(lib.name) },
+        options.forEach { library ->
+            SelectableDropdownMenuItem(
+                text = library?.name ?: stringResource(R.string.search_filter_all_libraries),
+                selected = library?.id == selectedLibraryId,
                 onClick = {
                     expanded = false
-                    onSelect(lib.id)
+                    onSelect(library?.id)
                 },
             )
         }
@@ -276,24 +259,28 @@ private fun LibraryFilterDropdown(
 
 @Composable
 private fun ServerSelector(
-    activeServerName: String?,
+    activeServer: Server?,
     servers: List<Server>,
     onSelect: (String) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
-    DropdownField(
-        label = activeServerName ?: stringResource(R.string.search_select_server),
-        onExpand = { expanded = true },
-    )
-    DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-        servers.forEach { server ->
-            DropdownMenuItem(
-                text = { Text(server.name) },
-                onClick = {
-                    expanded = false
-                    onSelect(server.id)
-                },
-            )
+    Box {
+        Button(
+            text = activeServer?.name ?: stringResource(R.string.search_select_server),
+            variant = ButtonVariant.PrimaryOutlined,
+            onClick = { expanded = true },
+        )
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            servers.forEach { server ->
+                SelectableDropdownMenuItem(
+                    text = server.name,
+                    selected = server.id == activeServer?.id,
+                    onClick = {
+                        expanded = false
+                        onSelect(server.id)
+                    },
+                )
+            }
         }
     }
 }

@@ -1,43 +1,35 @@
 package dev.komrd.feature.library
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil3.compose.AsyncImage
 import dev.komrd.core.designsystem.KomrdTheme
 import dev.komrd.core.designsystem.components.Button
 import dev.komrd.core.designsystem.components.ButtonVariant
 import dev.komrd.core.designsystem.components.HorizontalDivider
-import dev.komrd.core.designsystem.components.Icon
-import dev.komrd.core.designsystem.components.IconButton
+import dev.komrd.core.designsystem.components.LoadErrorMessage
+import dev.komrd.core.designsystem.components.LoadingIndicator
 import dev.komrd.core.designsystem.components.Scaffold
 import dev.komrd.core.designsystem.components.Text
-import dev.komrd.core.designsystem.components.progressindicators.CircularProgressIndicator
-import dev.komrd.core.designsystem.components.topbar.TopBar
+import dev.komrd.core.designsystem.components.cover.Cover
+import dev.komrd.core.designsystem.components.topbar.ScreenTopBar
 import dev.komrd.core.model.BookOverview
 import dev.komrd.core.model.isEpub
 
@@ -55,55 +47,37 @@ fun BookDetailRoute(
 
     Scaffold(
         modifier = modifier,
-        topBar = {
-            TopBar {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.book_detail_back_content_description),
-                        )
-                    }
-                }
-            }
-        },
+        topBar = { ScreenTopBar(title = "", onBack = onBack) },
     ) { padding ->
-        Box(
-            modifier = Modifier.fillMaxSize().padding(padding),
-            contentAlignment = Alignment.Center,
-        ) {
-            when (val s = state) {
-                is BookDetailUiState.Loading -> CircularProgressIndicator()
-                is BookDetailUiState.Error -> Text(s.message, style = KomrdTheme.typography.body2)
-                is BookDetailUiState.Success ->
-                    BookDetailContent(
-                        overview = s.overview,
-                        imageLoader = viewModel.imageLoaderFor(s.server),
-                        onRead = { onRead(serverId, bookId, s.overview.mediaProfile.isEpub) },
-                    )
-            }
+        val contentModifier = Modifier.fillMaxSize().padding(padding)
+        when (val s = state) {
+            is BookDetailUiState.Loading -> LoadingIndicator(contentModifier)
+            is BookDetailUiState.Error -> LoadErrorMessage(stringResource(s.message), viewModel::retry, contentModifier)
+            is BookDetailUiState.Success ->
+                BookDetailContent(
+                    overview = s.overview,
+                    imageLoader = viewModel.imageLoaderFor(s.server),
+                    onRead = { onRead(serverId, bookId, s.overview.mediaProfile.isEpub) },
+                    modifier = contentModifier,
+                )
         }
     }
 }
 
 private val ThumbnailWidth = 140.dp
-private const val THUMBNAIL_ASPECT = 0.7f
 
 @Composable
-private fun BookDetailContent(
+internal fun BookDetailContent(
     overview: BookOverview,
     imageLoader: coil3.ImageLoader,
     onRead: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     Column(
         modifier =
-            Modifier
-                .fillMaxSize()
+            modifier
                 .verticalScroll(rememberScrollState())
-                .padding(24.dp),
+                .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
         BookDetailHeader(overview = overview, imageLoader = imageLoader)
 
@@ -135,16 +109,12 @@ private fun BookDetailHeader(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(20.dp),
     ) {
-        AsyncImage(
+        Cover(
             model = overview.thumbnailUrl,
-            contentDescription = overview.name,
+            title = overview.name,
             imageLoader = imageLoader,
-            contentScale = ContentScale.Crop,
-            modifier =
-                Modifier
-                    .width(ThumbnailWidth)
-                    .aspectRatio(THUMBNAIL_ASPECT)
-                    .clip(RoundedCornerShape(8.dp)),
+            onClick = null,
+            modifier = Modifier.width(ThumbnailWidth),
         )
         Column(
             modifier = Modifier.weight(1f),
@@ -164,7 +134,7 @@ private fun BookDetailHeader(
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "${overview.pagesCount}${stringResource(R.string.book_detail_pages_suffix)}",
+                text = pluralStringResource(R.plurals.book_detail_pages, overview.pagesCount, overview.pagesCount),
                 style = KomrdTheme.typography.body2,
                 color = KomrdTheme.colors.textSecondary,
             )

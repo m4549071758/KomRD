@@ -22,10 +22,9 @@
     <string name="connection_test_error_http">HTTP error: %s</string>
     <string name="connection_test_error_serialization">Failed to parse response.</string>
     <string name="connection_test_error_unknown">Unknown error: %s</string>
-    <string name="server_back_button">Back</string>
     <string name="server_screen_title">Servers</string>
     <string name="server_add_fab">Add server</string>
-    <string name="server_active_suffix"> (active)</string>
+    <string name="server_active_suffix">\u0020(active)</string>
     <string name="server_activate_button">Activate</string>
     <string name="server_connection_test_button">Connection test</string>
     <string name="server_menu_button">Menu</string>

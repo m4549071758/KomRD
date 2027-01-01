@@ -13,7 +13,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -24,7 +23,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalContext
@@ -38,12 +36,12 @@ import dev.komrd.core.designsystem.components.Button
 import dev.komrd.core.designsystem.components.ButtonVariant
 import dev.komrd.core.designsystem.components.HorizontalDivider
 import dev.komrd.core.designsystem.components.ListItem
-import dev.komrd.core.designsystem.components.RadioButton
 import dev.komrd.core.designsystem.components.Scaffold
+import dev.komrd.core.designsystem.components.SelectionDialog
 import dev.komrd.core.designsystem.components.Switch
 import dev.komrd.core.designsystem.components.Text
-import dev.komrd.core.designsystem.components.card.ElevatedCard
-import dev.komrd.core.designsystem.components.topbar.TopBar
+import dev.komrd.core.designsystem.components.card.Card
+import dev.komrd.core.designsystem.components.topbar.ScreenTopBar
 import dev.komrd.core.model.PrefetchCacheSummary
 import dev.komrd.core.model.ReadingDirection
 import dev.komrd.core.model.SpreadMode
@@ -62,7 +60,7 @@ fun SettingsRoute(
     var showLanguageDialog by remember { mutableStateOf(false) }
 
     Scaffold(
-        topBar = { SettingsTopBar() },
+        topBar = { ScreenTopBar(title = stringResource(R.string.settings_title)) },
     ) { padding ->
         Column(
             modifier =
@@ -88,10 +86,7 @@ fun SettingsRoute(
         ReadingDirectionDialog(
             current = readingDirection,
             onDismiss = { showDirectionDialog = false },
-            onSelect = { direction ->
-                viewModel.setReadingDirection(direction)
-                showDirectionDialog = false
-            },
+            onSelect = viewModel::setReadingDirection,
         )
     }
 
@@ -102,7 +97,6 @@ fun SettingsRoute(
             onDismiss = { showLanguageDialog = false },
             onSelect = { tag ->
                 viewModel.setAppLocale(tag)
-                showLanguageDialog = false
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
                     activity?.recreate()
                 }
@@ -114,30 +108,8 @@ fun SettingsRoute(
         SpreadModeDialog(
             current = spreadMode,
             onDismiss = { showSpreadDialog = false },
-            onSelect = { mode ->
-                viewModel.setSpreadMode(mode)
-                showSpreadDialog = false
-            },
+            onSelect = viewModel::setSpreadMode,
         )
-    }
-}
-
-@Composable
-private fun SettingsTopBar() {
-    TopBar {
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = stringResource(R.string.settings_title),
-                style = KomrdTheme.typography.h3,
-                modifier = Modifier.weight(1f),
-            )
-        }
     }
 }
 
@@ -153,7 +125,7 @@ private fun SettingsTopItems(
 ) {
     val currentLocale by viewModel.currentLocale.collectAsStateWithLifecycle()
     SettingsSectionHeader(stringResource(R.string.settings_section_general))
-    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+    Card(modifier = Modifier.fillMaxWidth()) {
         ListItem(
             headlineContent = { Text(stringResource(R.string.settings_server_management_title)) },
             supportingContent = { Text(stringResource(R.string.settings_server_management_supporting)) },
@@ -201,7 +173,7 @@ private fun ReadingDirectionDialog(
 ) {
     SelectionDialog(
         title = stringResource(R.string.settings_reading_direction_dialog_title),
-        options = ReadingDirection.entries.toList(),
+        options = ReadingDirection.entries,
         current = current,
         labelOf = { readingDirectionLabel(it) },
         onDismiss = onDismiss,
@@ -228,52 +200,13 @@ private fun SpreadModeDialog(
 ) {
     SelectionDialog(
         title = stringResource(R.string.settings_spread_mode_dialog_title),
-        options = SpreadMode.entries.toList(),
+        options = SpreadMode.entries,
         current = current,
         labelOf = { spreadModeLabel(it) },
         onDismiss = onDismiss,
         onSelect = onSelect,
     )
 }
-
-@Composable
-private fun <T> SelectionDialog(
-    title: String,
-    options: List<T>,
-    current: T,
-    labelOf: @Composable (T) -> String,
-    onDismiss: () -> Unit,
-    onSelect: (T) -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = {
-            Column {
-                options.forEach { option ->
-                    ListItem(
-                        headlineContent = { Text(labelOf(option)) },
-                        leadingContent = {
-                            RadioButton(
-                                selected = option == current,
-                                onClick = null,
-                            )
-                        },
-                        modifier = Modifier.clickable { onSelect(option) },
-                        contentPadding = SelectionDialogItemPadding,
-                    )
-                }
-            }
-        },
-        confirmButton = {},
-    )
-}
-
-private val SelectionDialogItemPadding =
-    dev.komrd.core.designsystem.components.ListItemPadding(
-        horizontal = 0.dp,
-        vertical = 4.dp,
-    )
 
 @Composable
 private fun LanguageDialog(
@@ -343,7 +276,7 @@ private fun PrefetchSection(viewModel: SettingsViewModel) {
     var showMaxBytesDialog by remember { mutableStateOf(false) }
 
     SettingsSectionHeader(stringResource(R.string.settings_section_prefetch))
-    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+    Card(modifier = Modifier.fillMaxWidth()) {
         ListItem(
             headlineContent = { Text(stringResource(R.string.prefetch_title)) },
             supportingContent = { Text(stringResource(R.string.prefetch_supporting)) },
@@ -407,10 +340,7 @@ private fun PrefetchSection(viewModel: SettingsViewModel) {
             current = nextBooks,
             labelOf = { nextBooksLabel(it) },
             onDismiss = { showNextBooksDialog = false },
-            onSelect = { value ->
-                viewModel.setPrefetchNextBooks(value)
-                showNextBooksDialog = false
-            },
+            onSelect = viewModel::setPrefetchNextBooks,
         )
     }
     if (showParallelismDialog) {
@@ -420,10 +350,7 @@ private fun PrefetchSection(viewModel: SettingsViewModel) {
             current = parallelism,
             labelOf = { "$it" },
             onDismiss = { showParallelismDialog = false },
-            onSelect = { value ->
-                viewModel.setPrefetchParallelism(value)
-                showParallelismDialog = false
-            },
+            onSelect = viewModel::setPrefetchParallelism,
         )
     }
     if (showRetentionDialog) {
@@ -433,10 +360,7 @@ private fun PrefetchSection(viewModel: SettingsViewModel) {
             current = retentionDays,
             labelOf = { retentionDaysLabel(it) },
             onDismiss = { showRetentionDialog = false },
-            onSelect = { value ->
-                viewModel.setPrefetchRetentionDays(value)
-                showRetentionDialog = false
-            },
+            onSelect = viewModel::setPrefetchRetentionDays,
         )
     }
     if (showMaxBytesDialog) {
@@ -446,10 +370,7 @@ private fun PrefetchSection(viewModel: SettingsViewModel) {
             current = maxBytes,
             labelOf = { maxBytesLabel(it) },
             onDismiss = { showMaxBytesDialog = false },
-            onSelect = { value ->
-                viewModel.setPrefetchMaxBytes(value)
-                showMaxBytesDialog = false
-            },
+            onSelect = viewModel::setPrefetchMaxBytes,
         )
     }
 }
@@ -459,7 +380,7 @@ private fun CacheSection(viewModel: SettingsViewModel) {
     val summaries by viewModel.cacheSummaries.collectAsStateWithLifecycle()
 
     SettingsSectionHeader(stringResource(R.string.settings_section_cache))
-    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+    Card(modifier = Modifier.fillMaxWidth()) {
         if (summaries.isEmpty()) {
             ListItem(
                 headlineContent = { Text(stringResource(R.string.cache_empty_title)) },
@@ -539,7 +460,7 @@ private fun BackgroundSection(viewModel: SettingsViewModel) {
     var showBatteryRationale by remember { mutableStateOf(false) }
 
     SettingsSectionHeader(stringResource(R.string.settings_section_background))
-    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+    Card(modifier = Modifier.fillMaxWidth()) {
         BackgroundListItems(
             notificationsGranted = notificationsGranted,
             batteryIgnored = batteryIgnored,

@@ -51,5 +51,5 @@ fun VerticalDivider(
 
 object DividerDefaults {
     val Thickness: Dp = 1.dp
-    val color: Color @Composable get() = KomrdTheme.colors.surface
+    val color: Color @Composable get() = KomrdTheme.colors.outline
 }

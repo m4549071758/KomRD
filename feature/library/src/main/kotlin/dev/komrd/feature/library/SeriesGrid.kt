@@ -15,6 +15,7 @@ fun SeriesGrid(
     onSeriesClick: (Series) -> Unit,
     modifier: Modifier = Modifier,
     showTitles: Boolean = true,
+    emptyMessage: String = stringResource(R.string.series_grid_empty_message),
 ) {
     ThumbnailGrid(
         items = series,
@@ -24,7 +25,7 @@ fun SeriesGrid(
         labelOf = { it.name },
         onClick = onSeriesClick,
         modifier = modifier,
-        emptyMessage = stringResource(R.string.series_grid_empty_message),
+        emptyMessage = emptyMessage,
         showTitles = showTitles,
         badgeOf = { item -> item.unreadCount.takeIf { it > 0 }?.toString() },
     )

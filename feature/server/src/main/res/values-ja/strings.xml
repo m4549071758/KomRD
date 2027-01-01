@@ -25,10 +25,9 @@
     <string name="connection_test_error_http">HTTPエラー: %s</string>
     <string name="connection_test_error_serialization">レスポンスの解析に失敗しました。</string>
     <string name="connection_test_error_unknown">不明なエラー: %s</string>
-    <string name="server_back_button">戻る</string>
     <string name="server_screen_title">サーバ</string>
     <string name="server_add_fab">サーバ追加</string>
-    <string name="server_active_suffix"> (有効)</string>
+    <string name="server_active_suffix">\u0020(有効)</string>
     <string name="server_activate_button">有効にする</string>
     <string name="server_connection_test_button">接続テスト</string>
     <string name="server_menu_button">メニュー</string>
