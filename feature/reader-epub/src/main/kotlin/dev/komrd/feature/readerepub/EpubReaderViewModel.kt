@@ -8,6 +8,7 @@ import dev.komrd.core.common.error.KomgaError
 import dev.komrd.core.common.result.KomgaResult
 import dev.komrd.core.data.epub.EpubRepository
 import dev.komrd.core.data.epub.EpubResourceLoader
+import dev.komrd.core.data.offline.OfflineLibrary
 import dev.komrd.core.data.server.ServerRepository
 import dev.komrd.core.model.BookDetail
 import dev.komrd.core.model.EpubLocator
@@ -56,6 +57,7 @@ class EpubReaderViewModel
         private val epubProgressSyncEngine: EpubProgressSyncEngine,
         private val readingPrefetcher: ReadingPrefetcher,
         private val resourceLoader: EpubResourceLoader,
+        private val offlineLibrary: OfflineLibrary,
         @ApplicationScope private val applicationScope: CoroutineScope,
     ) : ViewModel(),
         EpubWebViewHost {
@@ -246,13 +248,17 @@ class EpubReaderViewModel
                 }
         }
 
+        /** サーバから取得できなければ、この端末で最後に読んだ位置。 */
         private suspend fun loadProgression(
             server: Server,
             bookId: String,
         ): EpubLocator? {
             val result = epubRepository.loadProgression(server, bookId)
             serverPositionUnknown = result is KomgaResult.Failure
-            return (result as? KomgaResult.Success)?.value
+            return when (result) {
+                is KomgaResult.Success -> result.value.also { offlineLibrary.saveLocator(server, bookId, it) }
+                is KomgaResult.Failure -> offlineLibrary.findLocator(server, bookId)
+            }
         }
 
         /** locator.hrefがmanifest.readingOrderにあればそのindex、無ければ0。 */

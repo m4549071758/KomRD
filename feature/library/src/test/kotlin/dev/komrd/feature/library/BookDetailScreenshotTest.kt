@@ -17,7 +17,10 @@ import dev.komrd.core.designsystem.KomrdTheme
 import dev.komrd.core.designsystem.components.LoadErrorMessage
 import dev.komrd.core.designsystem.components.Scaffold
 import dev.komrd.core.designsystem.components.topbar.ScreenTopBar
+import dev.komrd.core.model.AuthMethod
 import dev.komrd.core.model.BookOverview
+import dev.komrd.core.model.ReadStatus
+import dev.komrd.core.model.Server
 import kotlinx.coroutines.Dispatchers
 import org.junit.Rule
 import org.junit.Test
@@ -40,7 +43,12 @@ class BookDetailScreenshotTest {
 
     @Test
     @Config(qualifiers = "+night")
-    fun bookDetail_dark() = capture("book_detail_dark") { Detail() }
+    fun bookDetail_dark() = capture("book_detail_dark") { Detail(ReadStatus.READ) }
+
+    @Test
+    @Config(qualifiers = "en", fontScale = 1.5f)
+    fun bookDetail_inProgressLargeTextInEnglish() =
+        capture("book_detail_in_progress_large_text_en") { Detail(ReadStatus.IN_PROGRESS, updateFailed = true) }
 
     @Test
     @Config(qualifiers = "en")
@@ -59,9 +67,18 @@ class BookDetailScreenshotTest {
     }
 
     @Composable
-    private fun Detail() {
+    private fun Detail(
+        readStatus: ReadStatus = ReadStatus.UNREAD,
+        updateFailed: Boolean = false,
+    ) {
+        val state =
+            BookDetailUiState.Success(
+                overview = OVERVIEW.copy(readStatus = readStatus),
+                server = Server("s1", "自宅", "https://k.example", AuthMethod.ApiKey("k")),
+                updateFailed = updateFailed,
+            )
         Screen { modifier ->
-            BookDetailContent(overview = OVERVIEW, imageLoader = coverLoader(), onRead = {}, modifier = modifier)
+            BookDetailContent(state, coverLoader(), onRead = {}, onSetRead = {}, modifier = modifier)
         }
     }
 

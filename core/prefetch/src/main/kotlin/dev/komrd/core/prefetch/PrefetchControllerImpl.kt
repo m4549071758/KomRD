@@ -10,6 +10,7 @@ import dev.komrd.core.cache.ServerPrefetchStopper
 import dev.komrd.core.common.error.KomgaError
 import dev.komrd.core.common.result.KomgaResult
 import dev.komrd.core.data.epub.EpubRepository
+import dev.komrd.core.data.offline.OfflineBookSaver
 import dev.komrd.core.model.BookDetail
 import dev.komrd.core.model.EpubManifest
 import dev.komrd.core.model.NextBook
@@ -54,6 +55,7 @@ class PrefetchControllerImpl(
     private val epubRepository: EpubRepository? = null,
     private val resourceFetcher: ResourceFetcher? = null,
     private val cache: ResourceCache = ResourceCache(store, dispatcher),
+    private val offlineBookSaver: OfflineBookSaver? = null,
 ) : PrefetchController,
     ServerPrefetchStopper {
     /** 1冊分の先読み。旧Bookのワーカーが新Bookの状態に触れないよう、可変状態をここへ閉じる。 */
@@ -85,6 +87,10 @@ class PrefetchControllerImpl(
 
         /** 続きの巻のうちEPUBのもの。取得できた巻から対象に加わる。 */
         val nextManifests = ConcurrentHashMap<String, EpubManifest>()
+
+        /** 圏外で開くための情報を保存した本。画像の本は、読書画面を開いたときに保存済み。 */
+        val savedBookIds: MutableSet<String> =
+            ConcurrentHashMap.newKeySet<String>().apply { if (!isEpub) add(book.id) }
 
         /** 計画し直すたびに進む。後から始まった計算を、古い計算の結果で上書きしない。 */
         var planVersion = 0
@@ -140,7 +146,7 @@ class PrefetchControllerImpl(
                 started.jobs += scope.launch { stopWhenDisabled(started) }
                 started.jobs += scope.launch { followNextBooksLimit(started) }
                 repeat(parallelism) { started.jobs += scope.launch { workerLoop(started) } }
-                started.jobs += scope.launch { loadNextManifests(started) }
+                started.jobs += scope.launch { prepareNextBooks(started) }
                 // 呼出元の画面が先に閉じても、準備は最後まで進める。
                 scope.launch { prepare(started) }.also { started.jobs += it }
             }
@@ -168,6 +174,24 @@ class PrefetchControllerImpl(
         session.networkAllowed.first { it }
         val result = withContext(dispatcher) { epubRepository.loadManifest(session.server, bookId) }
         return (result as? KomgaResult.Success)?.value
+    }
+
+    private suspend fun prepareNextBooks(session: Session) {
+        loadNextManifests(session)
+        saveBooksForOffline(session)
+    }
+
+    /** ページだけでは圏外で本を開けない。 */
+    private suspend fun saveBooksForOffline(session: Session) {
+        if (offlineBookSaver == null) return
+        val bookIds = listOf(session.book.id) + session.nextBooks.map { it.bookId }
+        for (bookId in bookIds.filterNot { it in session.savedBookIds }) {
+            val result =
+                withBackoff(session) {
+                    withContext(dispatcher) { offlineBookSaver.save(session.server, bookId) }
+                }
+            if (result is KomgaResult.Success) session.savedBookIds += bookId
+        }
     }
 
     private suspend fun loadNextManifests(session: Session) {
@@ -199,7 +223,7 @@ class PrefetchControllerImpl(
         session.jobs +=
             scope.launch {
                 replan(session)
-                loadNextManifests(session)
+                prepareNextBooks(session)
             }
     }
 
@@ -408,7 +432,7 @@ class PrefetchControllerImpl(
     ) {
         try {
             logStorageFailure("store ${target.bookId}/${target.resourcePath}") {
-                val result = fetchWithBackoff(session, target)
+                val result = withBackoff(session) { fetch(session, target) }
                 val downloaded = result is KomgaResult.Success && !result.value.fromCache
                 // 打ち切り: Windowだけで予算を超えている。残りの先読みを破棄(demandは維持)。
                 if (downloaded && withContext(dispatcher) { evictor.evict(windowOf(session)) }) {
@@ -437,15 +461,15 @@ class PrefetchControllerImpl(
         }
     }
 
-    private suspend fun fetchWithBackoff(
+    private suspend fun <T> withBackoff(
         session: Session,
-        target: PrefetchTarget,
-    ): KomgaResult<CachedResource> {
+        fetch: suspend () -> KomgaResult<T>,
+    ): KomgaResult<T> {
         var attempt = 0
         while (true) {
-            // 圏外のまま試行回数を使い切ると、復帰後もこのtargetが欠けたままになる。
+            // 圏外のまま試行回数を使い切ると、復帰後も欠けたままになる。
             awaitRunnable(session)
-            val result = fetch(session, target)
+            val result = fetch()
             val error = (result as? KomgaResult.Failure)?.error ?: return result
             if (!isRetryable(error) || attempt >= backoff.maxAttempts) return result
             delay(backoff.delayFor(attempt))

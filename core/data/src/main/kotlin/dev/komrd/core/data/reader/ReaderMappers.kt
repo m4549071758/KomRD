@@ -1,29 +1,25 @@
 package dev.komrd.core.data.reader
 
+import dev.komrd.core.data.offline.OfflineBookRecord
 import dev.komrd.core.model.BookDetail
 import dev.komrd.core.model.BookPage
 import dev.komrd.core.model.ReadingDirection
 import dev.komrd.core.model.Server
 import dev.komrd.core.model.toBookMediaProfile
 import dev.komrd.core.network.KomgaThumbnails
-import dev.komrd.core.network.dto.BookDto
 import dev.komrd.core.network.dto.BookPageDto
 
-internal fun BookDto.toBookDetail(
-    server: Server,
-    pages: List<BookPageDto>,
-    seriesReadingDirection: ReadingDirection?,
-): BookDetail =
+internal fun OfflineBookRecord.toBookDetail(server: Server): BookDetail =
     BookDetail(
-        id = id,
-        seriesId = seriesId,
+        id = book.id,
+        seriesId = book.seriesId,
         serverId = server.id,
-        name = metadata.title?.takeIf { it.isNotBlank() } ?: name,
-        pages = pages.map { it.toDomain(server.baseUrl, id) },
-        readingDirection = seriesReadingDirection,
-        mediaProfile = media.mediaProfile.toBookMediaProfile(),
-        mediaType = media.mediaType,
-        lastReadPage = readProgress?.takeUnless { it.completed }?.page,
+        name = book.metadata.title?.takeIf { it.isNotBlank() } ?: book.name,
+        pages = pages.map { it.toDomain(server.baseUrl, book.id) },
+        readingDirection = seriesReadingDirection.toReadingDirection(),
+        mediaProfile = book.media.mediaProfile.toBookMediaProfile(),
+        mediaType = book.media.mediaType,
+        lastReadPage = book.readProgress?.takeUnless { it.completed }?.page,
     )
 
 internal fun BookPageDto.toDomain(

@@ -7,10 +7,17 @@
     <string name="home_recently_read_header">Recently read</string>
     <string name="home_resume_button">Resume</string>
     <string name="home_in_progress_header">In progress</string>
+    <string name="home_next_up_header">Up next</string>
     <string name="home_page_progress">Page %1$d of %2$d</string>
     <string name="home_percent_progress">%1$d%%</string>
     <string name="home_empty_message">No books read yet</string>
     <string name="home_browse_library_button">Browse library</string>
     <string name="home_load_error">Failed to load</string>
+    <string name="home_retry_button">Retry</string>
+    <string name="home_offline_message">Can\'t reach the server. You can still read the books on this device.</string>
+    <string name="home_offline_header">On this device</string>
+    <string name="home_offline_complete">All pages saved</string>
+    <string name="home_offline_partial_pages">Saved %1$d / %2$d</string>
+    <string name="home_offline_partial">Partly saved</string>
     <string name="home_no_server_message">No server registered</string>
 </resources>

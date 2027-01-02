@@ -19,6 +19,7 @@ import dev.komrd.core.network.dto.WPPublicationDto
 import okhttp3.ResponseBody
 import retrofit2.Response
 import retrofit2.http.Body
+import retrofit2.http.DELETE
 import retrofit2.http.GET
 import retrofit2.http.Header
 import retrofit2.http.PATCH
@@ -47,6 +48,13 @@ interface KomgaApi {
         @Query("page") page: Int? = null,
         @Query("size") size: Int? = null,
         @Query("sort") sort: List<String>? = null,
+    ): PageDto<BookDto>
+
+    /** 読みかけの巻が無いシリーズごとに、次の未読巻を1冊ずつ。最後に読んだのが新しいシリーズ順。 */
+    @GET("api/v1/books/ondeck")
+    suspend fun listBooksOnDeck(
+        @Query("page") page: Int,
+        @Query("size") size: Int,
     ): PageDto<BookDto>
 
     /** `GET /api/v1/series/{id}`: Series詳細（metadata.readingDirection 含む。決定階層 ②）。 */
@@ -149,6 +157,21 @@ interface KomgaApi {
     suspend fun updateReadProgress(
         @Path("bookId") bookId: String,
         @Body request: ReadProgressUpdateDto,
+    ): Response<Unit>
+
+    @DELETE("api/v1/books/{bookId}/read-progress")
+    suspend fun deleteReadProgress(
+        @Path("bookId") bookId: String,
+    ): Response<Unit>
+
+    @POST("api/v1/series/{seriesId}/read-progress")
+    suspend fun markSeriesRead(
+        @Path("seriesId") seriesId: String,
+    ): Response<Unit>
+
+    @DELETE("api/v1/series/{seriesId}/read-progress")
+    suspend fun markSeriesUnread(
+        @Path("seriesId") seriesId: String,
     ): Response<Unit>
 
     @GET("api/v1/settings")

@@ -2,6 +2,8 @@ package dev.komrd.core.sync
 
 import dev.komrd.core.common.error.KomgaError
 import dev.komrd.core.common.result.KomgaResult
+import dev.komrd.core.data.offline.NoOpOfflineLibrary
+import dev.komrd.core.data.offline.OfflineLibrary
 import dev.komrd.core.database.dao.EpubProgressQueueDao
 import dev.komrd.core.database.entity.EpubProgressQueueEntity
 import dev.komrd.core.model.AuthMethod
@@ -27,6 +29,17 @@ class EpubProgressSyncEngineTest {
     private lateinit var dao: FakeEpubQueueDao
     private lateinit var engine: EpubProgressSyncEngine
     private val books = FakeEpubRepository()
+    private val localPositions = mutableListOf<EpubLocator?>()
+    private val offline =
+        object : OfflineLibrary by NoOpOfflineLibrary {
+            override suspend fun saveLocator(
+                server: Server,
+                bookId: String,
+                locator: EpubLocator?,
+            ) {
+                localPositions += locator
+            }
+        }
 
     @Before
     fun setUp() {
@@ -43,6 +56,7 @@ class EpubProgressSyncEngineTest {
                 trustStore = InMemoryServerTrustStore(),
                 queueDao = dao,
                 epubRepository = books,
+                offlineLibrary = offline,
                 clock = { 0L },
             )
     }
@@ -62,6 +76,7 @@ class EpubProgressSyncEngineTest {
 
             assertTrue(result is KomgaResult.Success)
             assertNull(dao.find("s1", "", "book-1"))
+            assertEquals("送信後も圏外で再開する位置は残す", listOf(locator), localPositions)
             val recorded = ws.takeRequest()
             assertEquals("PUT", recorded.method)
             assertEquals("/api/v1/books/book-1/progression", recorded.target)

@@ -1,8 +1,10 @@
 package dev.komrd.feature.library
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,6 +21,8 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.komrd.core.designsystem.KomrdTheme
 import dev.komrd.core.designsystem.components.Button
@@ -31,6 +35,7 @@ import dev.komrd.core.designsystem.components.Text
 import dev.komrd.core.designsystem.components.cover.Cover
 import dev.komrd.core.designsystem.components.topbar.ScreenTopBar
 import dev.komrd.core.model.BookOverview
+import dev.komrd.core.model.ReadStatus
 import dev.komrd.core.model.isEpub
 
 @Composable
@@ -43,6 +48,7 @@ fun BookDetailRoute(
     viewModel: BookDetailViewModel = hiltViewModel(),
 ) {
     LaunchedEffect(serverId, bookId) { viewModel.bind(serverId, bookId) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.refresh() }
     val state by viewModel.state.collectAsStateWithLifecycle()
 
     Scaffold(
@@ -55,9 +61,10 @@ fun BookDetailRoute(
             is BookDetailUiState.Error -> LoadErrorMessage(stringResource(s.message), viewModel::retry, contentModifier)
             is BookDetailUiState.Success ->
                 BookDetailContent(
-                    overview = s.overview,
+                    state = s,
                     imageLoader = viewModel.imageLoaderFor(s.server),
                     onRead = { onRead(serverId, bookId, s.overview.mediaProfile.isEpub) },
+                    onSetRead = viewModel::setRead,
                     modifier = contentModifier,
                 )
         }
@@ -68,11 +75,13 @@ private val ThumbnailWidth = 140.dp
 
 @Composable
 internal fun BookDetailContent(
-    overview: BookOverview,
+    state: BookDetailUiState.Success,
     imageLoader: coil3.ImageLoader,
     onRead: () -> Unit,
+    onSetRead: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val overview = state.overview
     Column(
         modifier =
             modifier
@@ -89,6 +98,7 @@ internal fun BookDetailContent(
             onClick = onRead,
             modifier = Modifier.fillMaxWidth(),
         )
+        ReadStatusButtons(state, onSetRead)
 
         val mediaType = overview.mediaType
         if (mediaType != null) {
@@ -98,6 +108,47 @@ internal fun BookDetailContent(
             MetadataRow(label = stringResource(R.string.book_detail_format_label), value = formatMediaType(mediaType))
         }
     }
+}
+
+@Composable
+private fun ReadStatusButtons(
+    state: BookDetailUiState.Success,
+    onSetRead: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (state.overview.readStatus != ReadStatus.READ) {
+            ReadStatusButton(R.string.read_status_mark_read, !state.updating) { onSetRead(true) }
+        }
+        if (state.overview.readStatus != ReadStatus.UNREAD) {
+            ReadStatusButton(R.string.read_status_mark_unread, !state.updating) { onSetRead(false) }
+        }
+    }
+    if (state.updateFailed) {
+        Text(
+            text = stringResource(R.string.read_status_update_failed),
+            style = KomrdTheme.typography.body3,
+            color = KomrdTheme.colors.error,
+            modifier = Modifier.padding(top = 8.dp),
+        )
+    }
+}
+
+@Composable
+private fun RowScope.ReadStatusButton(
+    @StringRes text: Int,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    Button(
+        text = stringResource(text),
+        variant = ButtonVariant.PrimaryOutlined,
+        enabled = enabled,
+        onClick = onClick,
+        modifier = Modifier.weight(1f),
+    )
 }
 
 @Composable

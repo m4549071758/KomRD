@@ -3,6 +3,8 @@ package dev.komrd.core.sync
 import dev.komrd.core.common.error.KomgaError
 import dev.komrd.core.common.result.KomgaResult
 import dev.komrd.core.data.epub.EpubRepository
+import dev.komrd.core.data.offline.NoOpOfflineLibrary
+import dev.komrd.core.data.offline.OfflineLibrary
 import dev.komrd.core.database.dao.EpubProgressQueueDao
 import dev.komrd.core.database.entity.EpubProgressQueueEntity
 import dev.komrd.core.model.EpubHref
@@ -52,6 +54,7 @@ class EpubProgressSyncEngineImpl
         private val trustStore: ServerTrustStore,
         private val queueDao: EpubProgressQueueDao,
         private val epubRepository: EpubRepository,
+        private val offlineLibrary: OfflineLibrary = NoOpOfflineLibrary,
         private val clock: () -> Long = System::currentTimeMillis,
     ) : EpubProgressSyncEngine {
         private val guard = ProgressPushGuard()
@@ -77,6 +80,8 @@ class EpubProgressSyncEngineImpl
                     serverPositionUnknown = serverPositionUnknown || queued?.serverPositionUnknown == true,
                 ),
             )
+            // 送信が済むとキューから消えるため、圏外で再開する位置は別に残す。
+            offlineLibrary.saveLocator(server, bookId, locator)
             return guard.withBook(server.id, bookId) { push(server, bookId) }
         }
 

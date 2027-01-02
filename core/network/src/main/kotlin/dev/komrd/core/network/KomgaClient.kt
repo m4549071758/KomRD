@@ -31,6 +31,7 @@ import kotlinx.coroutines.CancellationException
 import okhttp3.OkHttpClient
 import okhttp3.ResponseBody
 import retrofit2.HttpException
+import retrofit2.Response
 
 @Suppress("TooManyFunctions")
 class KomgaClient(
@@ -131,6 +132,14 @@ class KomgaClient(
             size = size,
             sort = sort,
         )
+
+    suspend fun listBooksOnDeck(
+        page: Int,
+        size: Int,
+    ): KomgaResult<PageDto<BookDto>> =
+        safeKomgaCall {
+            api.listBooksOnDeck(page = page, size = size)
+        }
 
     suspend fun getBookPage(
         bookId: String,
@@ -239,12 +248,30 @@ class KomgaClient(
         request: ReadProgressUpdateDto,
     ): KomgaResult<Unit> =
         safeKomgaCall {
-            val response = api.updateReadProgress(bookId, request)
-            if (!response.isSuccessful) {
-                // 成功時(Unitボディ)はRetrofitが読み切って閉じるため追加クローズ不要。
-                response.errorBody()?.close()
-                throw HttpException(response)
-            }
+            api.updateReadProgress(bookId, request).requireSuccess()
+        }
+
+    suspend fun setBookRead(
+        bookId: String,
+        read: Boolean,
+    ): KomgaResult<Unit> =
+        safeKomgaCall {
+            val response =
+                if (read) {
+                    api.updateReadProgress(bookId, ReadProgressUpdateDto(completed = true))
+                } else {
+                    api.deleteReadProgress(bookId)
+                }
+            response.requireSuccess()
+        }
+
+    suspend fun setSeriesRead(
+        seriesId: String,
+        read: Boolean,
+    ): KomgaResult<Unit> =
+        safeKomgaCall {
+            val response = if (read) api.markSeriesRead(seriesId) else api.markSeriesUnread(seriesId)
+            response.requireSuccess()
         }
 
     suspend fun verifyConnection(): KomgaResult<ConnectionResult> =
@@ -259,11 +286,7 @@ class KomgaClient(
 
     suspend fun updateSettings(body: SettingsUpdateDto): KomgaResult<Unit> =
         safeKomgaCall {
-            val response = api.updateSettings(body)
-            if (!response.isSuccessful) {
-                response.errorBody()?.close()
-                throw HttpException(response)
-            }
+            api.updateSettings(body).requireSuccess()
         }
 
     suspend fun getCurrentUser(): KomgaResult<UserDto> =
@@ -307,12 +330,15 @@ class KomgaClient(
         progression: R2ProgressionDto,
     ): KomgaResult<Unit> =
         safeKomgaCall {
-            val response = api.putProgression(bookId, progression)
-            if (!response.isSuccessful) {
-                response.errorBody()?.close()
-                throw HttpException(response)
-            }
+            api.putProgression(bookId, progression).requireSuccess()
         }
+}
+
+/** 成功時(Unitボディ)はRetrofitが読み切って閉じるため、失敗時だけ閉じる。 */
+private fun Response<Unit>.requireSuccess() {
+    if (isSuccessful) return
+    errorBody()?.close()
+    throw HttpException(this)
 }
 
 // HttpException/IOException等、Komga通信で発生しうるExceptionを一括でKomgaResult.Failureへ寄せるため

@@ -9,6 +9,9 @@
     <string name="book_detail_server_not_found">サーバが見つかりません</string>
     <string name="book_detail_load_error">ブック情報の取得に失敗しました</string>
     <string name="book_detail_read_button">読む</string>
+    <string name="read_status_mark_read">既読にする</string>
+    <string name="read_status_mark_unread">未読に戻す</string>
+    <string name="read_status_update_failed">変更できませんでした</string>
 
     <!-- Collection detail -->
     <string name="collection_detail_default_title">コレクション</string>
@@ -50,6 +53,13 @@
     <!-- Series detail -->
     <string name="series_detail_fallback_title">シリーズ</string>
     <string name="series_detail_empty_message">ブックがありません</string>
+    <string name="series_detail_menu">メニュー</string>
+    <string name="series_mark_read">すべて既読にする</string>
+    <string name="series_mark_unread">すべて未読に戻す</string>
+    <string name="series_mark_read_confirm">このシリーズの全巻を既読にします。読みかけの位置は消えます。</string>
+    <string name="series_mark_unread_confirm">このシリーズの全巻を未読に戻します。読んだ記録と読みかけの位置は消えます。</string>
+    <string name="series_mark_confirm_button">変更する</string>
+    <string name="series_mark_cancel_button">キャンセル</string>
 
     <!-- Thumbnail grid -->
     <string name="series_grid_empty_message">シリーズがありません</string>

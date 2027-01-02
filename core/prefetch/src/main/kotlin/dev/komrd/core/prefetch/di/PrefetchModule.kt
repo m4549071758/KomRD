@@ -11,6 +11,7 @@ import dev.komrd.core.cache.PrefetchStore
 import dev.komrd.core.cache.ResourceCache
 import dev.komrd.core.cache.ServerPrefetchStopper
 import dev.komrd.core.data.epub.EpubRepository
+import dev.komrd.core.data.offline.OfflineBookSaver
 import dev.komrd.core.datastore.PrefetchSettingsStore
 import dev.komrd.core.network.KomgaClientFactory
 import dev.komrd.core.network.tls.ServerTrustStore
@@ -105,6 +106,7 @@ object PrefetchModule {
         epubRepository: EpubRepository,
         resourceFetcher: ResourceFetcher,
         cache: ResourceCache,
+        offlineBookSaver: OfflineBookSaver,
     ): PrefetchControllerImpl =
         PrefetchControllerImpl(
             scope = scope,
@@ -120,6 +122,7 @@ object PrefetchModule {
             epubRepository = epubRepository,
             resourceFetcher = resourceFetcher,
             cache = cache,
+            offlineBookSaver = offlineBookSaver,
         )
 
     @Provides

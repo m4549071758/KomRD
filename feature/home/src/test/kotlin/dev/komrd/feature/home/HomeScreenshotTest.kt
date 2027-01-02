@@ -24,6 +24,7 @@ import dev.komrd.core.designsystem.KomrdTheme
 import dev.komrd.core.model.AuthMethod
 import dev.komrd.core.model.Book
 import dev.komrd.core.model.Library
+import dev.komrd.core.model.OfflineBook
 import dev.komrd.core.model.ReadStatusFilter
 import dev.komrd.core.model.Series
 import dev.komrd.core.model.Server
@@ -56,7 +57,21 @@ class HomeScreenshotTest {
     fun home_dark() = capture("home_dark") { Home(inProgress = BOOKS, read = BOOKS.reversed()) }
 
     @Test
-    fun home_empty() = capture("home_empty") { Home(inProgress = emptyList(), read = emptyList()) }
+    fun home_empty() = capture("home_empty") { Home(emptyList(), emptyList(), nextUp = emptyList()) }
+
+    /** 読みかけが無いときは、次に読む巻から始まる。 */
+    @Test
+    fun home_nextUpOnly() = capture("home_next_up_only") { Home(inProgress = emptyList(), read = BOOKS) }
+
+    @Test
+    fun home_offline() = capture("home_offline") { Home(BOOKS, BOOKS, offlineBooks = OFFLINE_BOOKS) }
+
+    @Test
+    @Config(qualifiers = "+en-night", fontScale = 1.5f)
+    fun home_offlineLargeTextInEnglish() =
+        capture("home_offline_large_text_en") {
+            Home(BOOKS, BOOKS, offlineBooks = OFFLINE_BOOKS)
+        }
 
     @Test
     @Config(qualifiers = "en", fontScale = 1.5f)
@@ -89,9 +104,18 @@ class HomeScreenshotTest {
     private fun Home(
         inProgress: List<Book>,
         read: List<Book>,
+        nextUp: List<Book> = NEXT_UP,
+        offlineBooks: List<OfflineBook> = emptyList(),
     ) = HomeScreen(
-        state = HomeUiState(loading = false, servers = listOf(SERVER), selectedServer = SERVER),
+        state =
+            HomeUiState(
+                loading = false,
+                servers = listOf(SERVER),
+                selectedServer = SERVER,
+                offlineBooks = offlineBooks,
+            ),
         inProgress = paged(inProgress),
+        nextUp = paged(nextUp),
         read = paged(read),
         imageLoaderFor = { coverLoader() },
         onSelectServer = {},
@@ -172,6 +196,13 @@ class HomeScreenshotTest {
             TITLES.mapIndexed { i, title ->
                 Book("b$i", "s1", "x", title, coverUrl(i), pagesCount = 200, lastReadPage = 76 + i * 25)
             }
+        val NEXT_UP = BOOKS.drop(1).map { it.copy(id = "n${it.id}", lastReadPage = null) }
+        val OFFLINE_BOOKS =
+            listOf(
+                OfflineBook(BOOKS[0], savedCount = 200, totalCount = 200),
+                OfflineBook(BOOKS[2], savedCount = 84, totalCount = 200),
+                OfflineBook(BOOKS[4].copy(isEpub = true), savedCount = 3, totalCount = 20),
+            )
         val SERIES =
             List(14) { i ->
                 Series("x$i", "s1", "l1", TITLES[i % 5], coverUrl(i), unreadCount = i * 3 % 13)

@@ -3,6 +3,7 @@ package dev.komrd.core.cache
 import dev.komrd.core.model.BookMediaProfile
 import okio.Source
 
+@Suppress("TooManyFunctions") // 保存・検索・破棄の責務集約。
 interface PrefetchStore {
     /**
      * リソース実体を保存し索引へ登録/更新。同キー再取得は上書き(ファイル実体+索引)。
@@ -38,13 +39,22 @@ interface PrefetchStore {
 
     suspend fun listAll(): List<PrefetchEntry>
 
+    /** [serverId]のエントリのうち、種別が[resourceKind]のもの。 */
+    suspend fun listByKind(
+        serverId: String,
+        resourceKind: String,
+    ): List<PrefetchEntry>
+
     /** [fetchedBefore]より前に取得したエントリを最大[limit]件。 */
     suspend fun listExpired(
         fetchedBefore: Long,
         limit: Int,
     ): List<PrefetchEntry>
 
-    /** [serverId]の[bookIds]以外のエントリを、最後に使ったのが古い順に最大[limit]件。 */
+    /**
+     * [serverId]の[bookIds]以外のエントリを、最後に使ったのが古い順に最大[limit]件。
+     * [RESOURCE_KIND_INFO]は含めない。小さく、先に消すと残ったページも圏外で開けなくなる。
+     */
     suspend fun listOutside(
         serverId: String,
         bookIds: Set<String>,
@@ -80,6 +90,9 @@ interface PrefetchStore {
         const val RESOURCE_KIND_CSS: String = "CSS"
         const val RESOURCE_KIND_IMAGE: String = "IMAGE"
         const val RESOURCE_KIND_FONT: String = "FONT"
+
+        /** 圏外で本を開くための情報。 */
+        const val RESOURCE_KIND_INFO: String = "INFO"
     }
 }
 

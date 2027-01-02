@@ -4,6 +4,7 @@ import dev.komrd.core.cache.PrefetchStore
 import dev.komrd.core.common.error.KomgaError
 import dev.komrd.core.common.result.KomgaResult
 import dev.komrd.core.data.epub.EpubRepository
+import dev.komrd.core.data.offline.OfflineBookSaver
 import dev.komrd.core.model.AuthMethod
 import dev.komrd.core.model.BookDetail
 import dev.komrd.core.model.BookMediaProfile
@@ -53,6 +54,33 @@ class PrefetchControllerImplTest {
 
             assertEquals(5, fetcher.calls.size)
             assertEquals(2, fetcher.maxConcurrent.get())
+        }
+
+    @Test
+    fun nextBooks_areMadeReadableOffline_onceEach_retryingOnDisconnect() =
+        runTest {
+            val loaded = mutableListOf<String>()
+            val saver =
+                OfflineBookSaver { _, bookId ->
+                    loaded += bookId
+                    if (loaded.size == 1) OFFLINE else KomgaResult.Success(Unit)
+                }
+            val ctrl =
+                controller(this, FakePageFetcher(), FakePrefetchStore(), parallelism = 1, offlineBookSaver = saver)
+            val next = listOf(NextBook("b2", 1, BookMediaProfile.IMAGE))
+
+            ctrl.start(server(), book("b1", listOf(1)), currentPageNumber = 1, nextBooks = next)
+            advanceUntilIdle()
+            assertEquals("開いた本は保存済み。失敗した巻は取り直す", listOf("b2", "b2"), loaded)
+
+            ctrl.setNextBooks(server(), "b1", next + NextBook("b3", 1, BookMediaProfile.IMAGE))
+            advanceUntilIdle()
+            assertEquals(listOf("b2", "b2", "b3"), loaded)
+
+            ctrl.start(server(), book("e1", emptyList(), BookMediaProfile.EPUB), 0, emptyList())
+            advanceUntilIdle()
+            ctrl.stop()
+            assertEquals("EPUBは読書画面が本の情報を取得しない", "e1", loaded.last())
         }
 
     @Test
@@ -459,6 +487,7 @@ class PrefetchControllerImplTest {
         resourceFetcher: ResourceFetcher? = null,
         networkPolicy: NetworkPolicy = NoOpNetworkPolicy,
         nextBooksLimit: Flow<Int> = flowOf(Int.MAX_VALUE),
+        offlineBookSaver: OfflineBookSaver? = null,
     ): PrefetchControllerImpl {
         // backgroundScope自身のdispatcherを使う（advanceUntilIdleで確実に進めるため）
         val dispatcher = scope.coroutineContext[ContinuationInterceptor] as CoroutineDispatcher
@@ -475,6 +504,7 @@ class PrefetchControllerImplTest {
             resourceFetcher = resourceFetcher,
             networkPolicy = networkPolicy,
             nextBooksLimitFlow = nextBooksLimit,
+            offlineBookSaver = offlineBookSaver,
         )
     }
 
@@ -654,6 +684,7 @@ class PrefetchControllerImplTest {
         }
 
     private companion object {
+        val OFFLINE = KomgaResult.Failure(KomgaError.Network("offline"))
         val SMALL_EPUB =
             EpubManifest(
                 readingOrder = listOf(EpubChapter("ch1.xhtml", "application/xhtml+xml", null)),

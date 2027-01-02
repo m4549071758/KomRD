@@ -1,15 +1,19 @@
 package dev.komrd.feature.home
 
+import androidx.paging.LoadState
 import androidx.paging.PagingData
 import app.cash.turbine.test
 import coil3.ImageLoader
 import dev.komrd.core.common.error.CertificateInfo
 import dev.komrd.core.common.error.KomgaError
+import dev.komrd.core.common.error.toException
 import dev.komrd.core.common.result.KomgaResult
 import dev.komrd.core.data.library.CollectionRepository
 import dev.komrd.core.data.library.ImageLoaderProvider
 import dev.komrd.core.data.library.LibraryRepository
 import dev.komrd.core.data.library.ReadListRepository
+import dev.komrd.core.data.offline.NoOpOfflineLibrary
+import dev.komrd.core.data.offline.OfflineLibrary
 import dev.komrd.core.data.server.ServerRepository
 import dev.komrd.core.datastore.ActiveServerStore
 import dev.komrd.core.model.AuthMethod
@@ -17,6 +21,7 @@ import dev.komrd.core.model.Book
 import dev.komrd.core.model.Collection
 import dev.komrd.core.model.ConnectionResult
 import dev.komrd.core.model.Library
+import dev.komrd.core.model.OfflineBook
 import dev.komrd.core.model.ReadListSummary
 import dev.komrd.core.model.Series
 import dev.komrd.core.model.Server
@@ -33,6 +38,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -61,6 +67,7 @@ class HomeViewModelTest {
                     activeServerStore = FakeActiveServerStore(null),
                     imageLoaderProvider = FakeImageLoaderProvider,
                     getServerLibraryGroups = useCase(emptyList()),
+                    offlineLibrary = NoOpOfflineLibrary,
                 )
 
             viewModel.uiState.test {
@@ -83,6 +90,7 @@ class HomeViewModelTest {
                     activeServerStore = FakeActiveServerStore(null),
                     imageLoaderProvider = FakeImageLoaderProvider,
                     getServerLibraryGroups = useCase(emptyList()),
+                    offlineLibrary = NoOpOfflineLibrary,
                 )
 
             viewModel.uiState.test {
@@ -105,6 +113,7 @@ class HomeViewModelTest {
                     activeServerStore = activeStore,
                     imageLoaderProvider = FakeImageLoaderProvider,
                     getServerLibraryGroups = useCase(emptyList()),
+                    offlineLibrary = NoOpOfflineLibrary,
                 )
 
             viewModel.uiState.test {
@@ -133,6 +142,7 @@ class HomeViewModelTest {
                     activeServerStore = activeStore,
                     imageLoaderProvider = FakeImageLoaderProvider,
                     getServerLibraryGroups = useCase(emptyList()),
+                    offlineLibrary = NoOpOfflineLibrary,
                 )
             advanceUntilIdle()
             assertEquals(
@@ -178,6 +188,7 @@ class HomeViewModelTest {
                             readListRepository = FakeReadListRepository(emptyMap()),
                             activeServerStore = FakeActiveServerStore(null),
                         ),
+                    offlineLibrary = NoOpOfflineLibrary,
                 )
 
             viewModel.uiState.test {
@@ -221,6 +232,7 @@ class HomeViewModelTest {
                             readListRepository = readListRepo,
                             activeServerStore = FakeActiveServerStore(null),
                         ),
+                    offlineLibrary = NoOpOfflineLibrary,
                 )
 
             viewModel.uiState.test {
@@ -233,6 +245,56 @@ class HomeViewModelTest {
                 cancelAndIgnoreRemainingEvents()
             }
         }
+
+    @Test
+    fun offlineBooks_areShownForSelectedServerOnly() =
+        runTest(testDispatcher) {
+            val offline =
+                object : OfflineLibrary by NoOpOfflineLibrary {
+                    override suspend fun listBooks(server: Server) =
+                        listOf(OfflineBook(Book("b-${server.id}", server.id, null, "B", ""), 1, 2))
+                }
+            val viewModel =
+                HomeViewModel(
+                    serverRepository = FakeServerRepository(listOf(server("s1"), server("s2"))),
+                    libraryRepository = FakeLibraryRepository(),
+                    activeServerStore = FakeActiveServerStore("s1"),
+                    imageLoaderProvider = FakeImageLoaderProvider,
+                    getServerLibraryGroups = useCase(emptyList()),
+                    offlineLibrary = offline,
+                )
+            val shown = {
+                viewModel.uiState.value.offlineBooks
+                    .map { it.book.id }
+            }
+            advanceUntilIdle()
+
+            viewModel.showOfflineBooks()
+            advanceUntilIdle()
+            assertEquals(listOf("b-s1"), shown())
+
+            viewModel.onSelectServer("s2")
+            assertEquals("前のサーバの本は残さない", emptyList<String>(), shown())
+            viewModel.showOfflineBooks()
+            advanceUntilIdle()
+            assertEquals(listOf("b-s2"), shown())
+
+            viewModel.hideOfflineBooks()
+            assertEquals(emptyList<String>(), shown())
+        }
+
+    @Test
+    fun reachability_dependsOnlyOnConnectionErrors() {
+        val done = LoadState.NotLoading(endOfPaginationReached = true)
+
+        fun failed(error: KomgaError) = LoadState.Error(error.toException())
+
+        assertEquals(true, reachability(listOf(done, done)))
+        assertEquals(false, reachability(listOf(done, failed(KomgaError.Network("offline")))))
+        assertEquals(false, reachability(listOf(failed(KomgaError.Http(502, "bad gateway")), LoadState.Loading)))
+        assertNull("読み込み中は決めない", reachability(listOf(done, LoadState.Loading)))
+        assertEquals("認証エラーは圏外ではない", true, reachability(listOf(done, failed(KomgaError.Unauthorized()))))
+    }
 
     private fun server(id: String) =
         Server(
@@ -363,6 +425,8 @@ private class FakeLibraryRepository(
         readStatus: String,
         sort: List<String>,
     ): Flow<androidx.paging.PagingData<Book>> = flowOf(PagingData.empty())
+
+    override fun nextUpPager(server: Server): Flow<PagingData<Book>> = flowOf(PagingData.empty())
 }
 
 private class FakeCollectionRepository(

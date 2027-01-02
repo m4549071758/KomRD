@@ -42,6 +42,7 @@ import kotlinx.coroutines.launch
 fun HomeScreen(
     state: HomeUiState,
     inProgress: LazyPagingItems<Book>,
+    nextUp: LazyPagingItems<Book>,
     read: LazyPagingItems<Book>,
     imageLoaderFor: (Server) -> ImageLoader,
     onSelectServer: (String) -> Unit,
@@ -91,6 +92,7 @@ fun HomeScreen(
         HomeContent(
             state = state,
             inProgress = inProgress,
+            nextUp = nextUp,
             read = read,
             imageLoaderFor = imageLoaderFor,
             onAddServer = onAddServer,
@@ -116,6 +118,7 @@ private fun HomeUiState.toLibraryDrawerState(): LibraryUiState =
 private fun HomeContent(
     state: HomeUiState,
     inProgress: LazyPagingItems<Book>,
+    nextUp: LazyPagingItems<Book>,
     read: LazyPagingItems<Book>,
     imageLoaderFor: (Server) -> ImageLoader,
     onAddServer: () -> Unit,
@@ -124,7 +127,9 @@ private fun HomeContent(
     onBrowseLibrary: () -> Unit,
     onMenuClick: () -> Unit,
 ) {
-    val heroUrl = if (inProgress.itemCount > 0) inProgress.peek(0)?.thumbnailUrl else null
+    val lists = listOf(inProgress, nextUp, read)
+    val isOffline = state.offlineBooks.isNotEmpty()
+    val heroUrl = if (!isOffline && inProgress.itemCount > 0) inProgress.peek(0)?.thumbnailUrl else null
     var accent by remember(heroUrl) { mutableStateOf<Color?>(null) }
     Scaffold(
         modifier = Modifier.coverGlow(accent),
@@ -149,12 +154,21 @@ private fun HomeContent(
                     modifier = contentModifier,
                 )
 
-            inProgress.itemCount == 0 && read.itemCount == 0 ->
-                HomePlaceholder(listOf(inProgress, read), onBrowseLibrary, contentModifier)
+            server != null && isOffline ->
+                OfflineShelf(
+                    books = state.offlineBooks,
+                    imageLoader = imageLoaderFor(server),
+                    onOpenBook = { onOpenBook(it.serverId, it.id) },
+                    onRetry = { lists.forEach { it.refresh() } },
+                    modifier = contentModifier,
+                )
+
+            lists.all { it.itemCount == 0 } -> HomePlaceholder(lists, onBrowseLibrary, contentModifier)
 
             server != null ->
                 HomeSections(
                     inProgress = inProgress,
+                    nextUp = nextUp,
                     read = read,
                     imageLoader = imageLoaderFor(server),
                     onOpenBook = { onOpenBook(it.serverId, it.id) },

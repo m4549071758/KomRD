@@ -38,4 +38,5 @@ internal fun BookDto.toDomain(server: Server): Book =
         pagesCount = media.pagesCount,
         lastReadPage = readProgress?.takeUnless { it.completed }?.page,
         isEpub = media.mediaProfile.toBookMediaProfile().isEpub,
+        isRead = readProgress?.completed == true,
     )

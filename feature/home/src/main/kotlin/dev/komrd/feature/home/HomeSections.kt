@@ -48,11 +48,12 @@ private val RowCoverWidth = 104.dp
 /** 表紙を1としたときの、題名とボタンの幅。 */
 private const val HERO_TEXT_WEIGHT = 1.2f
 
-/** 先頭の読みかけを大きく見せ、残りの読みかけと最近読んだ本を横に並べる。 */
+/** 先頭の読みかけを大きく見せ、残りの読みかけ、次に読む巻、最近読んだ本を横に並べる。 */
 @Suppress("LongParameterList") // 一覧と操作のコールバック集約。
 @Composable
 internal fun HomeSections(
     inProgress: LazyPagingItems<Book>,
+    nextUp: LazyPagingItems<Book>,
     read: LazyPagingItems<Book>,
     imageLoader: ImageLoader,
     onOpenBook: (Book) -> Unit,
@@ -75,6 +76,11 @@ internal fun HomeSections(
         if (inProgress.itemCount > 1) {
             item(key = "in-progress") {
                 BookRow(stringResource(R.string.home_in_progress_header), inProgress, 1, imageLoader, onOpenBook)
+            }
+        }
+        if (nextUp.itemCount > 0) {
+            item(key = "next-up") {
+                BookRow(stringResource(R.string.home_next_up_header), nextUp, 0, imageLoader, onOpenBook)
             }
         }
         if (read.itemCount > 0) {

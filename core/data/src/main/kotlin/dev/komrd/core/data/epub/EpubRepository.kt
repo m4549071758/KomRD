@@ -1,6 +1,8 @@
 package dev.komrd.core.data.epub
 
+import dev.komrd.core.common.error.isUnreachable
 import dev.komrd.core.common.result.KomgaResult
+import dev.komrd.core.data.offline.OfflineBookStore
 import dev.komrd.core.model.EpubLocator
 import dev.komrd.core.model.EpubManifest
 import dev.komrd.core.model.Server
@@ -8,6 +10,7 @@ import dev.komrd.core.network.KomgaClientFactory
 import dev.komrd.core.network.tls.ServerTrustStore
 
 interface EpubRepository {
+    /** 取得できた目次は端末に残し、サーバにつながらないときはそれを返す。 */
     suspend fun loadManifest(
         server: Server,
         bookId: String,
@@ -33,6 +36,7 @@ interface EpubRepository {
 class EpubRepositoryImpl(
     private val clientFactory: KomgaClientFactory,
     private val trustStore: ServerTrustStore,
+    private val offlineBooks: OfflineBookStore? = null,
 ) : EpubRepository {
     override suspend fun loadManifest(
         server: Server,
@@ -40,8 +44,14 @@ class EpubRepositoryImpl(
     ): KomgaResult<EpubManifest> =
         withClient(server) { client ->
             when (val result = client.getManifestEpub(bookId)) {
-                is KomgaResult.Failure -> result
-                is KomgaResult.Success -> KomgaResult.Success(result.value.toEpubManifest())
+                is KomgaResult.Failure -> {
+                    val saved = if (result.error.isUnreachable) offlineBooks?.findManifest(server, bookId) else null
+                    if (saved == null) result else KomgaResult.Success(saved.toEpubManifest())
+                }
+                is KomgaResult.Success -> {
+                    offlineBooks?.saveManifest(server, bookId, result.value)
+                    KomgaResult.Success(result.value.toEpubManifest())
+                }
             }
         }
 

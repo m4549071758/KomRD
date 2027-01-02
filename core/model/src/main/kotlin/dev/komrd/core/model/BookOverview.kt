@@ -9,4 +9,7 @@ data class BookOverview(
     val mediaType: String?,
     val thumbnailUrl: String,
     val mediaProfile: BookMediaProfile = BookMediaProfile.IMAGE,
+    val readStatus: ReadStatus = ReadStatus.UNREAD,
 )
+
+enum class ReadStatus { UNREAD, IN_PROGRESS, READ }

@@ -86,7 +86,7 @@ fun <T : Any> ThumbnailGrid(
     }
 }
 
-/** ブックの[ThumbnailGrid]。読みかけの進捗を表紙に重ねる。 */
+/** ブックの[ThumbnailGrid]。読みかけの進捗と、読み終えた印を表紙に重ねる。 */
 @Composable
 fun BookGrid(
     books: LazyPagingItems<Book>,
@@ -95,6 +95,7 @@ fun BookGrid(
     emptyMessage: String,
     modifier: Modifier = Modifier,
 ) {
+    val readBadge = stringResource(R.string.read_status_read)
     ThumbnailGrid(
         items = books,
         imageLoader = imageLoader,
@@ -104,6 +105,7 @@ fun BookGrid(
         onClick = onBookClick,
         modifier = modifier,
         emptyMessage = emptyMessage,
+        badgeOf = { book -> readBadge.takeIf { book.isRead } },
         progressOf = { it.progress },
     )
 }

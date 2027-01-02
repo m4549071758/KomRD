@@ -34,6 +34,9 @@ interface LibraryRepository {
         sort: List<String> = DEFAULT_READ_STATUS_SORT,
     ): Flow<PagingData<Book>>
 
+    /** 読みかけの巻が無いシリーズごとに、次の未読巻を1冊ずつ。 */
+    fun nextUpPager(server: Server): Flow<PagingData<Book>>
+
     companion object {
         val DEFAULT_SERIES_SORT = listOf("metadata.titleSort,asc")
 
@@ -102,6 +105,15 @@ class LibraryRepositoryImpl(
                 server = server,
                 readStatus = readStatus,
                 sort = sort,
+                trustStore = trustStore,
+            )
+        }.flow
+
+    override fun nextUpPager(server: Server): Flow<PagingData<Book>> =
+        Pager(config = komgaPagingConfig()) {
+            NextUpBookPagingSource(
+                client = clientFactory.clientFor(server),
+                server = server,
                 trustStore = trustStore,
             )
         }.flow

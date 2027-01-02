@@ -23,6 +23,10 @@ import dev.komrd.core.data.library.LibraryRepository
 import dev.komrd.core.data.library.LibraryRepositoryImpl
 import dev.komrd.core.data.library.ReadListRepository
 import dev.komrd.core.data.library.ReadListRepositoryImpl
+import dev.komrd.core.data.offline.BookRecordLoader
+import dev.komrd.core.data.offline.OfflineBookSaver
+import dev.komrd.core.data.offline.OfflineBookStore
+import dev.komrd.core.data.offline.OfflineLibrary
 import dev.komrd.core.data.prefetch.NextBookResolver
 import dev.komrd.core.data.prefetch.NextBookResolverImpl
 import dev.komrd.core.data.prefetch.PrefetchCacheRepository
@@ -146,15 +150,31 @@ object DataModule {
 
     @Provides
     @Singleton
+    fun provideOfflineBookStore(prefetchStore: PrefetchStore): OfflineBookStore = OfflineBookStore(prefetchStore)
+
+    @Provides
+    fun provideOfflineBookSaver(
+        clientFactory: KomgaClientFactory,
+        trustStore: ServerTrustStore,
+        offlineBooks: OfflineBookStore,
+    ): OfflineBookSaver = BookRecordLoader(clientFactory, trustStore, offlineBooks)
+
+    @Provides
+    fun bindOfflineLibrary(impl: OfflineBookStore): OfflineLibrary = impl
+
+    @Provides
+    @Singleton
     fun provideReaderRepository(
         clientFactory: KomgaClientFactory,
         trustStore: ServerTrustStore,
         dimensionResolver: PageDimensionResolver,
+        offlineBooks: OfflineBookStore,
     ): ReaderRepository =
         ReaderRepositoryImpl(
             clientFactory = clientFactory,
             trustStore = trustStore,
             dimensionResolver = dimensionResolver,
+            offlineBooks = offlineBooks,
         )
 
     @Provides
@@ -162,10 +182,12 @@ object DataModule {
     fun provideBookOverviewRepository(
         clientFactory: KomgaClientFactory,
         trustStore: ServerTrustStore,
+        offlineBooks: OfflineBookStore,
     ): BookOverviewRepository =
         BookOverviewRepositoryImpl(
             clientFactory = clientFactory,
             trustStore = trustStore,
+            offlineBooks = offlineBooks,
         )
 
     @Provides
@@ -180,10 +202,12 @@ object DataModule {
     fun provideEpubRepository(
         clientFactory: KomgaClientFactory,
         trustStore: ServerTrustStore,
+        offlineBooks: OfflineBookStore,
     ): EpubRepository =
         EpubRepositoryImpl(
             clientFactory = clientFactory,
             trustStore = trustStore,
+            offlineBooks = offlineBooks,
         )
 
     @Provides

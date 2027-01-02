@@ -2,6 +2,8 @@ package dev.komrd.core.sync
 
 import dev.komrd.core.common.error.KomgaError
 import dev.komrd.core.common.result.KomgaResult
+import dev.komrd.core.data.offline.NoOpOfflineLibrary
+import dev.komrd.core.data.offline.OfflineLibrary
 import dev.komrd.core.database.dao.ReadProgressQueueDao
 import dev.komrd.core.database.entity.ReadProgressQueueEntity
 import dev.komrd.core.model.AuthMethod
@@ -23,6 +25,18 @@ class ReadProgressSyncEngineTest {
     private lateinit var ws: MockWebServer
     private lateinit var dao: FakeQueueDao
     private lateinit var engine: ReadProgressSyncEngine
+    private val localPages = mutableListOf<Pair<Int, Boolean>>()
+    private val offline =
+        object : OfflineLibrary by NoOpOfflineLibrary {
+            override suspend fun savePage(
+                server: Server,
+                bookId: String,
+                page: Int,
+                completed: Boolean,
+            ) {
+                localPages += page to completed
+            }
+        }
 
     @Before
     fun setUp() {
@@ -38,6 +52,7 @@ class ReadProgressSyncEngineTest {
                     ),
                 trustStore = InMemoryServerTrustStore(),
                 queueDao = dao,
+                offlineLibrary = offline,
                 clock = { 0L },
             )
     }
@@ -56,6 +71,7 @@ class ReadProgressSyncEngineTest {
 
             assertTrue(result is KomgaResult.Success)
             assertNull(dao.find("s1", "", "book-1"))
+            assertEquals("送信後も圏外で再開する位置は残す", listOf(7 to true), localPages)
             val recorded = ws.takeRequest()
             assertEquals("PATCH", recorded.method)
             assertEquals("/api/v1/books/book-1/read-progress", recorded.target)

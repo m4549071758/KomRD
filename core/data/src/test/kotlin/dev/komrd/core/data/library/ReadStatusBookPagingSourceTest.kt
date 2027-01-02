@@ -75,6 +75,27 @@ class ReadStatusBookPagingSourceTest {
             assertTrue((error as KomgaException).error is KomgaError.Unauthorized)
         }
 
+    @Test
+    fun nextUp_loadsPagesOfOnDeckEndpoint() =
+        runTest {
+            server.enqueueJson(bookPageJson(last = false))
+            server.enqueueJson(bookPageJson(last = true))
+            val trustStore = InMemoryServerTrustStore()
+            val srv = Server("s1", "Home", server.url("/").toString(), AuthMethod.ApiKey("k"))
+            val client = KomgaClientFactory(trustStore = trustStore).clientFor(srv)
+            val source = NextUpBookPagingSource(client, srv, trustStore)
+
+            val first = source.load(refreshParams()) as PagingSource.LoadResult.Page
+            val append = PagingSource.LoadParams.Append(key = 1, loadSize = 20, placeholdersEnabled = false)
+            val second = source.load(append) as PagingSource.LoadResult.Page
+
+            assertEquals("book-1", first.data.single().id)
+            assertEquals(1, first.nextKey)
+            assertNull(second.nextKey)
+            assertEquals("/api/v1/books/ondeck?page=0&size=20", server.takeRequest().target)
+            assertEquals("/api/v1/books/ondeck?page=1&size=20", server.takeRequest().target)
+        }
+
     private fun source(): ReadStatusBookPagingSource {
         val srv =
             Server(

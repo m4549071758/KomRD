@@ -7,6 +7,8 @@ import dev.komrd.core.common.error.KomgaError
 import dev.komrd.core.common.result.KomgaResult
 import dev.komrd.core.data.epub.EpubRepository
 import dev.komrd.core.data.epub.EpubResourceLoader
+import dev.komrd.core.data.offline.NoOpOfflineLibrary
+import dev.komrd.core.data.offline.OfflineLibrary
 import dev.komrd.core.data.prefetch.NextBookResolver
 import dev.komrd.core.data.server.ServerRepository
 import dev.komrd.core.datastore.PrefetchSettingsStore
@@ -340,6 +342,37 @@ class EpubReaderViewModelTest {
         }
 
     @Test
+    fun bind_withoutServerPosition_resumesWhereThisDeviceLeftOff() =
+        runTest(testDispatcher) {
+            val saved = EpubLocator("OEBPS/ch2.xhtml", progression = 0.5f, totalProgression = 0.75f, position = null)
+            val offline =
+                object : OfflineLibrary by NoOpOfflineLibrary {
+                    override suspend fun findLocator(
+                        server: Server,
+                        bookId: String,
+                    ): EpubLocator = saved
+                }
+            val books =
+                FakeEpubRepository(
+                    manifestResult = { KomgaResult.Success(manifest()) },
+                    progressionResult = { KomgaResult.Failure(KomgaError.Network("offline")) },
+                )
+            val engine = FakeEpubProgressSyncEngine()
+            val vm = viewModel(epubRepository = books, epubProgressSyncEngine = engine, offlineLibrary = offline)
+
+            vm.bind("s1", "book-1")
+            advanceUntilIdle()
+
+            val ready = vm.uiState.value as EpubReaderUiState.Ready
+            assertEquals(1, ready.currentChapterIndex)
+            assertEquals(saved, ready.locator)
+
+            vm.onScrollProgression(0.6f)
+            advanceUntilIdle()
+            assertTrue("サーバの位置は不明のまま送る", engine.syncCalls.single().serverPositionUnknown)
+        }
+
+    @Test
     fun prefetchedChapter_isServedFromCacheWithoutNetwork() =
         runTest(testDispatcher) {
             val cached =
@@ -364,6 +397,7 @@ class EpubReaderViewModelTest {
         prefetchContextStore: PrefetchContextStore = FakePrefetchContextStore(),
         nextBookResolver: NextBookResolver = FakeNextBookResolver(),
         prefetchStore: PrefetchStore = EmptyPrefetchStore(),
+        offlineLibrary: OfflineLibrary = NoOpOfflineLibrary,
     ): EpubReaderViewModel {
         val policy = BackgroundFetchPolicy(prefetchSettingsStore, NoOpNetworkPolicy)
         return EpubReaderViewModel(
@@ -385,6 +419,7 @@ class EpubReaderViewModelTest {
                     cache = ResourceCache(prefetchStore),
                     trimmer = { _, _, _ -> },
                 ),
+            offlineLibrary = offlineLibrary,
             applicationScope = CoroutineScope(testDispatcher),
         )
     }
@@ -642,6 +677,11 @@ private class EmptyPrefetchStore(
     ): List<PrefetchEntry> = emptyList()
 
     override suspend fun listAll(): List<PrefetchEntry> = emptyList()
+
+    override suspend fun listByKind(
+        serverId: String,
+        resourceKind: String,
+    ): List<PrefetchEntry> = emptyList()
 
     override suspend fun listExpired(
         fetchedBefore: Long,

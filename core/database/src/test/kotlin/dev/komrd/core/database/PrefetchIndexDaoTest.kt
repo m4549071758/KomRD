@@ -195,6 +195,18 @@ class PrefetchIndexDaoTest {
         }
 
     @Test
+    fun offlineInfo_isKeptWhenTrimming_andListedByKind() =
+        runTest {
+            val info = entry("s1", "b1", ".info", sizeBytes = 1L, fetchedAt = 1L).copy(resourceKind = "INFO")
+            dao.upsert(info)
+            dao.upsert(entry("s1", "b1", "1", sizeBytes = 1L, fetchedAt = 2L))
+
+            assertEquals(listOf("1"), dao.listOutside("", emptySet(), limit = 10).map { it.resourcePath })
+            assertEquals(listOf(info), dao.listByKind("s1", "INFO"))
+            assertEquals(emptyList<Any>(), dao.listByKind("s2", "INFO"))
+        }
+
+    @Test
     fun listExpired_returnsOnlyOlderFetches() =
         runTest {
             dao.upsert(entry("s1", "b1", "1", sizeBytes = 1L, fetchedAt = 1L))

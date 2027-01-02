@@ -10,6 +10,7 @@ data class Book(
     /** 読みかけのページ番号(1始まり)。未読・読了済みはnull。 */
     val lastReadPage: Int? = null,
     val isEpub: Boolean = false,
+    val isRead: Boolean = false,
 ) {
     /** 読みかけの進捗(0..1)。未読・読了済み・ページ数不明はnull。 */
     val progress: Float?

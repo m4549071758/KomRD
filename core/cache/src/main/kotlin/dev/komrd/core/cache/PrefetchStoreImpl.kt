@@ -97,6 +97,11 @@ class PrefetchStoreImpl
 
         override suspend fun listAll() = dao.listAll().toEntries()
 
+        override suspend fun listByKind(
+            serverId: String,
+            resourceKind: String,
+        ): List<PrefetchEntry> = dao.listByKind(serverId, resourceKind).toEntries()
+
         override suspend fun listExpired(
             fetchedBefore: Long,
             limit: Int,

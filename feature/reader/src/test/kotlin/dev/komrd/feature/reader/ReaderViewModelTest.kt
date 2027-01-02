@@ -1103,6 +1103,11 @@ private object NoOpPrefetchStore : PrefetchStore {
         bookId: String,
     ): List<PrefetchEntry> = emptyList()
 
+    override suspend fun listByKind(
+        serverId: String,
+        resourceKind: String,
+    ): List<PrefetchEntry> = emptyList()
+
     override suspend fun listExpired(
         fetchedBefore: Long,
         limit: Int,

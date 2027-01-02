@@ -238,6 +238,8 @@ private class FakeLibraryRepository : LibraryRepository {
         readStatus: String,
         sort: List<String>,
     ): Flow<PagingData<Book>> = flowOf(PagingData.empty())
+
+    override fun nextUpPager(server: Server): Flow<PagingData<Book>> = flowOf(PagingData.empty())
 }
 
 private class FakeSearchRepository :

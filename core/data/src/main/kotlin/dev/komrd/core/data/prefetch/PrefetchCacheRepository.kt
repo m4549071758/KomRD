@@ -33,7 +33,7 @@ class PrefetchCacheRepositoryImpl
 
         override fun summaries(): Flow<List<PrefetchCacheSummary>> =
             refreshTrigger
-                .map { prefetchStore.listAll() }
+                .map { prefetchStore.listAll().filter { it.resourceKind != PrefetchStore.RESOURCE_KIND_INFO } }
                 .map { entries ->
                     entries
                         .groupBy { it.serverId to it.bookId }

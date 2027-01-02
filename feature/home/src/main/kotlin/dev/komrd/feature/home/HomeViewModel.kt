@@ -8,12 +8,14 @@ import coil3.ImageLoader
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.komrd.core.data.library.ImageLoaderProvider
 import dev.komrd.core.data.library.LibraryRepository
+import dev.komrd.core.data.offline.OfflineLibrary
 import dev.komrd.core.data.server.ServerRepository
 import dev.komrd.core.datastore.ActiveServerStore
 import dev.komrd.core.model.Book
 import dev.komrd.core.model.Server
 import dev.komrd.feature.library.GetServerLibraryGroupsUseCase
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,8 +43,10 @@ class HomeViewModel
         private val activeServerStore: ActiveServerStore,
         private val imageLoaderProvider: ImageLoaderProvider,
         private val getServerLibraryGroups: GetServerLibraryGroupsUseCase,
+        private val offlineLibrary: OfflineLibrary,
     ) : ViewModel() {
         private val selection = MutableStateFlow<Server?>(null)
+        private var offlineJob: Job? = null
         private val libraryRefreshes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
         private val mutableState = MutableStateFlow(HomeUiState())
@@ -57,6 +61,13 @@ class HomeViewModel
                     } else {
                         libraryRepository.readStatusBooksPager(server, ReadStatus.IN_PROGRESS)
                     }
+                }.cachedIn(viewModelScope)
+
+        @OptIn(ExperimentalCoroutinesApi::class)
+        val nextUpPaging: Flow<PagingData<Book>> =
+            selection
+                .flatMapLatest { server ->
+                    if (server == null) flowOf(PagingData.empty()) else libraryRepository.nextUpPager(server)
                 }.cachedIn(viewModelScope)
 
         @OptIn(ExperimentalCoroutinesApi::class)
@@ -102,7 +113,7 @@ class HomeViewModel
                     ?: servers.first()
             selection.value = selected
             mutableState.update {
-                it.copy(loading = false, noServer = false, servers = servers, selectedServer = selected)
+                it.select(selected).copy(loading = false, noServer = false, servers = servers)
             }
         }
 
@@ -111,12 +122,37 @@ class HomeViewModel
             if (mutableState.value.serverGroups.any { it.needsRefresh }) libraryRefreshes.tryEmit(Unit)
         }
 
+        /** 前のサーバの本を、切り替えた先のサーバの本として見せない。 */
+        private fun HomeUiState.select(server: Server): HomeUiState =
+            copy(
+                selectedServer = server,
+                offlineBooks = if (server.id == selectedServer?.id) offlineBooks else emptyList(),
+            )
+
+        /** サーバにつながらないとき、端末に残っている本を代わりに見せる。 */
+        fun showOfflineBooks() {
+            val server = selection.value ?: return
+            offlineJob?.cancel()
+            offlineJob =
+                viewModelScope.launch {
+                    val books = offlineLibrary.listBooks(server)
+                    mutableState.update { state ->
+                        if (state.selectedServer?.id == server.id) state.copy(offlineBooks = books) else state
+                    }
+                }
+        }
+
+        fun hideOfflineBooks() {
+            offlineJob?.cancel()
+            mutableState.update { it.copy(offlineBooks = emptyList()) }
+        }
+
         /** サーバセレクタからの切替。選択サーバを有効化する。 */
         fun onSelectServer(serverId: String) {
             val state = mutableState.value
             val server = state.servers.firstOrNull { it.id == serverId } ?: return
             selection.value = server
-            mutableState.update { it.copy(selectedServer = server) }
+            mutableState.update { it.select(server) }
             if (serverId != state.selectedServer?.id) {
                 viewModelScope.launch { activeServerStore.setActive(serverId) }
             }

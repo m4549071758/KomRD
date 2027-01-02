@@ -334,6 +334,11 @@ class PrefetchStoreImplTest {
             bookId: String,
         ): List<PrefetchIndexEntity> = rows.filter { it.serverId == serverId && it.bookId == bookId }
 
+        override suspend fun listByKind(
+            serverId: String,
+            resourceKind: String,
+        ): List<PrefetchIndexEntity> = rows.filter { it.serverId == serverId && it.resourceKind == resourceKind }
+
         override suspend fun sizeOf(
             serverId: String,
             bookId: String,

@@ -48,6 +48,12 @@ interface PrefetchIndexDao {
     @Query("SELECT * FROM prefetch_index ORDER BY lastAccessedAt ASC")
     suspend fun listAll(): List<PrefetchIndexEntity>
 
+    @Query("SELECT * FROM prefetch_index WHERE serverId = :serverId AND resourceKind = :resourceKind")
+    suspend fun listByKind(
+        serverId: String,
+        resourceKind: String,
+    ): List<PrefetchIndexEntity>
+
     @Query("SELECT * FROM prefetch_index WHERE fetchedAt < :fetchedBefore LIMIT :limit")
     suspend fun listExpired(
         fetchedBefore: Long,
@@ -57,7 +63,7 @@ interface PrefetchIndexDao {
     @Query(
         """
         SELECT * FROM prefetch_index
-        WHERE NOT (serverId = :serverId AND bookId IN (:bookIds))
+        WHERE NOT (serverId = :serverId AND bookId IN (:bookIds)) AND resourceKind != 'INFO'
         ORDER BY lastAccessedAt ASC LIMIT :limit
         """,
     )

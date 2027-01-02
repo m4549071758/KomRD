@@ -1,6 +1,8 @@
 package dev.komrd.core.sync
 
 import dev.komrd.core.common.result.KomgaResult
+import dev.komrd.core.data.offline.NoOpOfflineLibrary
+import dev.komrd.core.data.offline.OfflineLibrary
 import dev.komrd.core.database.dao.ReadProgressQueueDao
 import dev.komrd.core.database.entity.ReadProgressQueueEntity
 import dev.komrd.core.model.Server
@@ -43,6 +45,7 @@ class ReadProgressSyncEngineImpl
         private val clientFactory: KomgaClientFactory,
         private val trustStore: ServerTrustStore,
         private val queueDao: ReadProgressQueueDao,
+        private val offlineLibrary: OfflineLibrary = NoOpOfflineLibrary,
         private val clock: () -> Long = System::currentTimeMillis,
     ) : ReadProgressSyncEngine {
         private val guard = ProgressPushGuard()
@@ -64,6 +67,8 @@ class ReadProgressSyncEngineImpl
                     accountKey = server.accountKey,
                 ),
             )
+            // 送信が済むとキューから消えるため、圏外で再開する位置は別に残す。
+            offlineLibrary.savePage(server, bookId, page, completed)
             return guard.withBook(server.id, bookId) { push(server, bookId, mayBeStale = false) }
         }
 

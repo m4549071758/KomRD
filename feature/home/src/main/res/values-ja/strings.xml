@@ -7,10 +7,17 @@
     <string name="home_recently_read_header">最近読んだ本</string>
     <string name="home_resume_button">続きから</string>
     <string name="home_in_progress_header">読みかけ</string>
+    <string name="home_next_up_header">次に読む</string>
     <string name="home_page_progress">%1$d / %2$dページ</string>
     <string name="home_percent_progress">%1$d%%</string>
     <string name="home_empty_message">まだ読んだ本がありません</string>
     <string name="home_browse_library_button">ライブラリから選ぶ</string>
     <string name="home_load_error">読み込みに失敗しました</string>
+    <string name="home_retry_button">再試行</string>
+    <string name="home_offline_message">サーバにつながりません。端末にある本は読めます。</string>
+    <string name="home_offline_header">端末にある本</string>
+    <string name="home_offline_complete">全ページ保存済み</string>
+    <string name="home_offline_partial_pages">保存済み %1$d / %2$d</string>
+    <string name="home_offline_partial">一部だけ保存済み</string>
     <string name="home_no_server_message">サーバが未登録です</string>
 </resources>

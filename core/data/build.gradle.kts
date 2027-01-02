@@ -1,6 +1,7 @@
 plugins {
     id("dev.komrd.android.library")
     id("dev.komrd.android.hilt")
+    alias(libs.plugins.kotlin.serialization)
 }
 
 android {
@@ -15,6 +16,7 @@ dependencies {
     implementation(project(":core:model"))
     implementation(project(":core:network"))
     implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.kotlinx.serialization.json)
     implementation(libs.androidx.paging.runtime)
     implementation(libs.coil.core)
     implementation(libs.coil.network.okhttp)

@@ -80,6 +80,11 @@ class FakePrefetchStore : PrefetchStore {
         return matching.sortedBy { it.lastAccessedAt }
     }
 
+    override suspend fun listByKind(
+        serverId: String,
+        resourceKind: String,
+    ): List<PrefetchEntry> = entries.values.filter { it.serverId == serverId && it.resourceKind == resourceKind }
+
     override suspend fun listExpired(
         fetchedBefore: Long,
         limit: Int,

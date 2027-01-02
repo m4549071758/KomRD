@@ -34,3 +34,9 @@ sealed interface KomgaError {
         override val message: String,
     ) : KomgaError
 }
+
+/** サーバへ届かない、または中継サーバの後ろでKomgaが止まっている。 */
+val KomgaError.isUnreachable: Boolean
+    get() = this is KomgaError.Network || (this is KomgaError.Http && statusCode in GATEWAY_ERRORS)
+
+private val GATEWAY_ERRORS = 502..504

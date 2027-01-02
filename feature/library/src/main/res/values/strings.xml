@@ -10,6 +10,9 @@
     <string name="book_detail_server_not_found">Server not found</string>
     <string name="book_detail_load_error">Failed to load book details</string>
     <string name="book_detail_read_button">Read</string>
+    <string name="read_status_mark_read">Mark as read</string>
+    <string name="read_status_mark_unread">Mark as unread</string>
+    <string name="read_status_update_failed">Couldn\'t save the change</string>
 
     <!-- Collection detail -->
     <string name="collection_detail_default_title">Collection</string>
@@ -51,6 +54,13 @@
     <!-- Series detail -->
     <string name="series_detail_fallback_title">Series</string>
     <string name="series_detail_empty_message">No books</string>
+    <string name="series_detail_menu">Menu</string>
+    <string name="series_mark_read">Mark all as read</string>
+    <string name="series_mark_unread">Mark all as unread</string>
+    <string name="series_mark_read_confirm">Every book in this series will be marked as read. Your place in unfinished books will be lost.</string>
+    <string name="series_mark_unread_confirm">Every book in this series will be marked as unread. Your reading history and your place in unfinished books will be lost.</string>
+    <string name="series_mark_confirm_button">Apply</string>
+    <string name="series_mark_cancel_button">Cancel</string>
 
     <!-- Thumbnail grid -->
     <string name="series_grid_empty_message">No series</string>

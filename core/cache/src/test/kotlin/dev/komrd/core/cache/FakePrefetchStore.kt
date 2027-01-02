@@ -69,6 +69,11 @@ class FakePrefetchStore(
         bookId: String,
     ): List<PrefetchEntry> = entries.filter { it.key.serverId == serverId && it.key.bookId == bookId }.values.toList()
 
+    override suspend fun listByKind(
+        serverId: String,
+        resourceKind: String,
+    ): List<PrefetchEntry> = entries.values.filter { it.serverId == serverId && it.resourceKind == resourceKind }
+
     override suspend fun listExpired(
         fetchedBefore: Long,
         limit: Int,
